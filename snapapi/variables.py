@@ -8,6 +8,9 @@ from snapapi.exceptions import ParseError, SnapAPIError
 from snapapi.helpers import expand_helpers
 
 VAR_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+# A ``${name}`` written as a bare JSON value in BODY (``{"n": ${n}}``) is stored
+# by the parser as ``{BARE_VAR_KEY: "${n}"}`` and resolved here at send time.
+BARE_VAR_KEY = "__snapapi_bare_var__"
 
 
 def load_env_file(path):
@@ -89,6 +92,8 @@ def interpolate(value, variables, plugins=None):
     if isinstance(value, str):
         return _interpolate_string(value, variables, plugins=plugins)
     if isinstance(value, dict):
+        if len(value) == 1 and BARE_VAR_KEY in value:
+            return _resolve_bare_var(value[BARE_VAR_KEY], variables, plugins=plugins)
         return {
             interpolate(key, variables, plugins=plugins): interpolate(item, variables, plugins=plugins)
             for key, item in value.items()
@@ -96,6 +101,20 @@ def interpolate(value, variables, plugins=None):
     if isinstance(value, list):
         return [interpolate(item, variables, plugins=plugins) for item in value]
     return value
+
+
+def _resolve_bare_var(placeholder, variables, plugins=None):
+    """Value for ``${name}`` written as raw JSON: text that parses as JSON
+    (``30``, ``true``, ``{"a": 1}``) is sent as that value, anything else as a string."""
+    import json
+
+    resolved = _interpolate_string(placeholder, variables, plugins=plugins)
+    if isinstance(resolved, str):
+        try:
+            return json.loads(resolved)
+        except ValueError:
+            return resolved
+    return resolved
 
 
 WHOLE_VAR = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")

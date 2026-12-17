@@ -717,6 +717,32 @@ TEST: A
     assert check["value"] == "foo AND bar"
 
 
+@pytest.mark.parametrize(
+    "line, operator, value",
+    [
+        ('json $.detail == "Signed in as Ada"', "==", "Signed in as Ada"),
+        ('json $.detail == "not in stock"', "==", "not in stock"),
+        ('json $.detail != "starts-with a between b c"', "!=", "starts-with a between b c"),
+        ('json $.detail in ["a in b", "c"]', "IN", ["a in b", "c"]),
+        ('json $.detail not in ["x in y"]', "NOT IN", ["x in y"]),
+        ("json $.detail == 'logged in'", "==", "logged in"),
+    ],
+)
+def test_expect_operator_word_inside_quoted_value(line, operator, value):
+    suite = parse_dsl(
+        f"""
+SUITE: Demo
+TEST: A
+  GET: /x
+  EXPECT: {line}
+"""
+    )
+    check = suite["tests"][0]["steps"][0]["checks"][0]
+    assert check["path"] == "$.detail"
+    assert check["operator"] == operator
+    assert check["value"] == value
+
+
 def test_expect_jsonpath_filter_parens_are_not_grouping():
     suite = parse_dsl(
         """
@@ -1039,3 +1065,26 @@ def test_sample_suite_parses():
     assert suite["test_map"]["Update User"]["setup"] == "Create User"
     assert suite["test_map"]["Update User"]["teardown"] == "Cleanup User"
 
+
+
+def test_body_bare_variable_parses_and_other_json_stays_strict():
+    suite = parse_dsl(
+        """
+SUITE: Demo
+TEST: A
+  POST: /x
+  BODY: {"retention_days": ${days}, "text": "${days}"}
+"""
+    )
+    data = suite["tests"][0]["steps"][0]["data"]
+    assert data["text"] == "${days}"
+    assert data["retention_days"] == {"__snapapi_bare_var__": "${days}"}
+    with pytest.raises(ParseError, match="Invalid JSON"):
+        parse_dsl(
+            """
+SUITE: Demo
+TEST: A
+  POST: /x
+  BODY: {"retention_days": ${days},}
+"""
+        )

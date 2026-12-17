@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl
 
 from snapapi.exceptions import ParseError
+from snapapi.variables import BARE_VAR_KEY, VAR_PATTERN
 
 HTTP_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
 REQUEST_METHODS = set(HTTP_METHODS)
@@ -576,7 +577,7 @@ class TestParser:
                 current_step["files"].append(self._parse_file(rest, filename, lineno))
             elif keyword == "GRAPHQL":
                 self._require_step(current_step, keyword, filename, lineno)
-                payload, i = self._read_json(rest, lines, i, filename, lineno)
+                payload, i = self._read_json(rest, lines, i, filename, lineno, allow_bare_vars=True)
                 current_step["body_type"] = "graphql"
                 current_step["data"] = payload
             elif keyword == "EXAMPLES":
@@ -999,21 +1000,21 @@ class TestParser:
                 "negated": negated,
             })
         elif kind == "JSON":
-            length_match = JSON_LENGTH_RE.match(remainder)
-            each_match = JSON_EACH_RE.match(remainder)
-            contains_keys_match = JSON_CONTAINS_KEYS_RE.match(remainder)
-            contains_sequence_match = JSON_CONTAINS_SEQUENCE_RE.match(remainder)
-            contains_set_match = JSON_CONTAINS_SET_RE.match(remainder)
-            subset_match = JSON_SUBSET_OF_RE.match(remainder)
-            not_matches_match = JSON_NOT_MATCHES_RE.match(remainder)
-            not_contains_match = JSON_NOT_CONTAINS_RE.match(remainder)
-            not_in_match = JSON_NOT_IN_RE.match(remainder)
-            affix_match = JSON_AFFIX_RE.match(remainder)
-            close_to_match = JSON_CLOSE_TO_RE.match(remainder)
-            between_match = JSON_BETWEEN_RE.match(remainder)
-            type_match = JSON_TYPE_RE.match(remainder)
-            unary_match = JSON_UNARY_RE.match(remainder)
-            in_match = JSON_IN_RE.match(remainder)
+            length_match = _match_json_check(JSON_LENGTH_RE, remainder)
+            each_match = _match_json_check(JSON_EACH_RE, remainder)
+            contains_keys_match = _match_json_check(JSON_CONTAINS_KEYS_RE, remainder)
+            contains_sequence_match = _match_json_check(JSON_CONTAINS_SEQUENCE_RE, remainder)
+            contains_set_match = _match_json_check(JSON_CONTAINS_SET_RE, remainder)
+            subset_match = _match_json_check(JSON_SUBSET_OF_RE, remainder)
+            not_matches_match = _match_json_check(JSON_NOT_MATCHES_RE, remainder)
+            not_contains_match = _match_json_check(JSON_NOT_CONTAINS_RE, remainder)
+            not_in_match = _match_json_check(JSON_NOT_IN_RE, remainder)
+            affix_match = _match_json_check(JSON_AFFIX_RE, remainder)
+            close_to_match = _match_json_check(JSON_CLOSE_TO_RE, remainder)
+            between_match = _match_json_check(JSON_BETWEEN_RE, remainder)
+            type_match = _match_json_check(JSON_TYPE_RE, remainder)
+            unary_match = _match_json_check(JSON_UNARY_RE, remainder)
+            in_match = _match_json_check(JSON_IN_RE, remainder)
             if length_match:
                 check.update({
                     "type": "JSON",
@@ -1374,7 +1375,7 @@ class TestParser:
             step["body_type"] = "json"
             step["data"] = rest.strip()
             return index
-        payload, last = self._read_json(rest, lines, index, filename, lineno)
+        payload, last = self._read_json(rest, lines, index, filename, lineno, allow_bare_vars=True)
         step["body_type"] = "json"
         step["data"] = payload
         return last
@@ -1403,7 +1404,7 @@ class TestParser:
             raise ParseError("EXAMPLES requires a CSV file or inline table", filename=filename, lineno=lineno)
         return _read_csv(text), last
 
-    def _read_json(self, rest, lines, index, filename, lineno):
+    def _read_json(self, rest, lines, index, filename, lineno, allow_bare_vars=False):
         buf = rest
         last = index
         while not _json_complete(buf):
@@ -1418,6 +1419,13 @@ class TestParser:
         try:
             return json.loads(buf), last
         except json.JSONDecodeError as exc:
+            if allow_bare_vars:
+                marked = _mark_bare_vars(buf)
+                if marked != buf:
+                    try:
+                        return json.loads(marked), last
+                    except json.JSONDecodeError:
+                        pass
             raise ParseError(f"Invalid JSON: {exc.msg}", filename=filename, lineno=lineno) from exc
 
     def _validate_suite(self, suite, filename):
@@ -1544,6 +1552,80 @@ def _strip_quotes(value):
     if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
         return value[1:-1]
     return value
+
+
+def _mark_bare_vars(text):
+    """Wrap each ``${name}`` used as a bare JSON value in a marker object.
+
+    ``{"days": ${days}}`` becomes ``{"days": {"<marker>": "${days}"}}`` so the
+    body parses now; the engine puts the variable's value back, read as JSON,
+    when the request is sent. Placeholders inside strings are left alone.
+    """
+    out = []
+    in_string = False
+    escape = False
+    i = 0
+    while i < len(text):
+        char = text[i]
+        if in_string:
+            out.append(char)
+            if escape:
+                escape = False
+            elif char == "\\":
+                escape = True
+            elif char == '"':
+                in_string = False
+            i += 1
+            continue
+        if char == '"':
+            in_string = True
+            out.append(char)
+            i += 1
+            continue
+        match = VAR_PATTERN.match(text, i) if char == "$" else None
+        if match:
+            out.append(json.dumps({BARE_VAR_KEY: match.group(0)}))
+            i = match.end()
+            continue
+        out.append(char)
+        i += 1
+    return "".join(out)
+
+
+def _is_closed_path(text):
+    """True when no quote or bracket is left open in ``text``.
+
+    An operator found inside a quoted value (``"Signed in as Ada"``) leaves the
+    part before it with an open quote, so that match is not a real path.
+    """
+    quote = None
+    escape = False
+    depth = 0
+    for char in text:
+        if quote:
+            if escape:
+                escape = False
+            elif char == "\\":
+                escape = True
+            elif char == quote:
+                quote = None
+            continue
+        if char in ("'", '"'):
+            quote = char
+        elif char in "[({":
+            depth += 1
+        elif char in "])}":
+            depth -= 1
+            if depth < 0:
+                return False
+    return quote is None and depth == 0
+
+
+def _match_json_check(regex, text):
+    match = regex.match(text)
+    if match and not _is_closed_path(match.group(1)):
+        return None
+    return match
 
 
 def _parse_expect_value(raw):

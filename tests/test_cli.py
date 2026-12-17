@@ -353,3 +353,21 @@ TAG: smoke
     assert main([str(suite), "--env", str(env)]) == 0
     assert http_server.requests[0]["headers"].get("Authorization") == "Bearer abc123"
     assert "page=1" in http_server.requests[0]["query"]
+
+
+def test_loading_pytest_plugin_has_no_side_effects():
+    import subprocess
+    import sys
+
+    code = (
+        "import sys\n"
+        "streams = (sys.stdout, sys.stderr)\n"
+        "import snapapi.pytest_plugin\n"
+        "assert (sys.stdout, sys.stderr) == streams, 'stdout/stderr replaced'\n"
+        "assert 'snapapi.engine' not in sys.modules, 'engine imported at load'\n"
+        "assert 'requests' not in sys.modules, 'requests imported at load'\n"
+        "from snapapi import Engine, TestParser\n"
+        "from snapapi.pytest_plugin import SuiteResult\n"
+    )
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr

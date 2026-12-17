@@ -102,6 +102,11 @@ def _add_run_args(parser, optional=False):
     parser.add_argument("-x", "--exitfirst", "--stop-on-failure", dest="stop_on_failure", action="store_true")
     parser.add_argument("--maxfail", type=int, metavar="N", help="Stop after N failures (pytest --maxfail)")
     parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument(
+        "--isolate-variables",
+        action="store_true",
+        help="Reset SAVE values after each test, so a test sees only SET/env values, its SETUP and its own SAVEs",
+    )
     parser.add_argument("--include-skipped", action="store_true")
     parser.add_argument("--include-quarantine", action="store_true")
     parser.add_argument("--lf", "--last-failed", dest="last_failed", action="store_true")
@@ -195,6 +200,7 @@ def run_suites(
     include_skipped=False,
     include_quarantine=False,
     workers=1,
+    isolate_variables=None,
     dump_on_fail=True,
     on_fail=None,
     mode=None,
@@ -241,6 +247,7 @@ def run_suites(
                 include_skipped=include_skipped,
                 include_quarantine=include_quarantine,
                 workers=workers,
+                isolate_variables=isolate_variables,
                 dump_on_fail=dump_on_fail,
                 on_fail=on_fail,
                 mode=mode,
@@ -273,6 +280,12 @@ def run_suites(
 
 
 def main(argv=None):
+    # Translate ANSI colors on legacy Windows consoles. Done here rather than at
+    # import so that importing snapapi (e.g. via its pytest plugin) leaves
+    # sys.stdout / sys.stderr alone.
+    from colorama import just_fix_windows_console
+
+    just_fix_windows_console()
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] in ("--version", "-V"):
         from snapapi import __version__
@@ -362,6 +375,7 @@ def _run_from_args(args):
         include_skipped=args.include_skipped,
         include_quarantine=args.include_quarantine,
         workers=args.workers,
+        isolate_variables=True if getattr(args, "isolate_variables", False) else None,
         dump_on_fail=not args.no_dump,
         on_fail=args.on_fail,
         mode=mode,

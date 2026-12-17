@@ -14,7 +14,7 @@ from types import SimpleNamespace
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import requests
-from colorama import Fore, Style, init
+from colorama import Fore, Style
 from requests.auth import HTTPDigestAuth
 from requests.structures import CaseInsensitiveDict
 
@@ -31,8 +31,6 @@ from snapapi.safety import assert_public_url
 from snapapi.select import eval_keyword_expr, eval_tag_expr
 from snapapi.variables import VAR_PATTERN, interpolate
 from snapapi.version import __version__ as SNAPAPI_VERSION
-
-init(autoreset=True)
 
 RETRY_BACKOFF_SECONDS = 0.05
 REQUEST_COL_WIDTH = 32
@@ -267,6 +265,8 @@ class Engine:
         self.record_on_miss = bool(record_on_miss) or self.mode == "record-on-miss"
         if self.mode == "record-on-miss":
             self.mode = "replay"
+        # Explicit True (--isolate-variables) is never relaxed to sharing.
+        self._isolate_explicit = isolate_variables is True
         if isolate_variables is None:
             isolate_variables = self.workers > 1
         self.isolate_variables = isolate_variables
@@ -353,9 +353,11 @@ class Engine:
                         )
                     )
                     use_parallel = False
-                    self.isolate_variables = False
+                    self.isolate_variables = self._isolate_explicit
                 elif any(test.get("depends") for test in primaries):
                     use_parallel = False
+            if not use_parallel and not self.isolate_variables:
+                self._warn_order_dependent_saves(primaries)
             if use_parallel:
                 results.extend(self._run_parallel(primaries))
             else:
@@ -491,6 +493,7 @@ class Engine:
         results = []
         for row in rows:
             snapshot = dict(self.variables)
+            display_name = _example_row_name(test["name"], row)
             if row:
                 self.variables.update(row)
             start_vars = dict(self.variables)
@@ -504,18 +507,17 @@ class Engine:
                     role="test",
                     record=False,
                     announce=(attempt == 0),
+                    display_name=display_name,
                 )
                 if result.status != "failed":
                     if result.status == "passed":
                         self._print_outcome(True, result.duration_ms)
-                        self.success.append(test["name"])
+                        self.success.append(display_name)
                     break
             else:
                 self._print_outcome(False, result.duration_ms)
-                self.failures.append((test["name"], result.error))
-            if row:
-                label = next((value for value in row.values() if value), "row")
-                result.name = f"{test['name']} [{label}]"
+                self.failures.append((display_name, result.error))
+            result.name = display_name
             results.append(result)
             if isolate_rows:
                 self.variables = snapshot
@@ -542,8 +544,7 @@ class Engine:
                 if test["name"] in wanted:
                     selected.append(row)
                 continue
-            label = next((value for value in row.values() if value), "row")
-            if f"{test['name']} [{label}]" in wanted:
+            if _example_row_name(test["name"], row) in wanted:
                 selected.append(row)
         return selected or rows
 
@@ -662,7 +663,7 @@ class Engine:
         output = child.stream.getvalue() if child.stream else ""
         return results, output
 
-    def _run_test(self, name, role="test", record=True, announce=True):
+    def _run_test(self, name, role="test", record=True, announce=True, display_name=None):
         test = self.suite["test_map"][name]
         started = time.perf_counter()
         collected = []
@@ -679,7 +680,7 @@ class Engine:
             except SnapAPIError as exc:
                 error = str(exc)
             if announce:
-                self._announce(test, role)
+                self._announce(test, role, display_name=display_name)
             if error:
                 self._print_error(error, under_request=False)
             if error is None and test.get("setup"):
@@ -1329,8 +1330,9 @@ class Engine:
         indent = self._spaces(1)
         for save, value in pending:
             self.variables[save["name"]] = value
-            shown = redact_saved(save["name"], value)
-            self._print(self._paint(f"{indent}saved {save['name']}={shown}", Style.DIM))
+            if self.verbosity >= 1:
+                shown = redact_saved(save["name"], value)
+                self._print(self._paint(f"{indent}saved {save['name']}={shown}", Style.DIM))
 
     def _save_value(self, save, response):
         self._commit_saves([save], response)
@@ -1726,6 +1728,38 @@ class Engine:
                     deps.append((test["name"], var, sorted(owners)))
         return deps
 
+    def _warn_order_dependent_saves(self, primaries):
+        """Warn when a test reads a value only another (non-SETUP) test saves.
+
+        Such a test passes or fails depending on which tests run and in what
+        order. DEPENDS declares the order, so those pairs are not reported.
+        """
+        for name, var, owners in self._sibling_save_deps(primaries):
+            declared = self._declared_depends(name)
+            owners = [owner for owner in owners if owner not in declared]
+            if not owners:
+                continue
+            savers = ", ".join(repr(owner) for owner in owners)
+            self._print(
+                self._paint(
+                    f"  warning: {name!r} uses ${{{var}}} saved by {savers}, not by its SETUP; "
+                    "the result depends on test order (use SETUP or DEPENDS, or run with --isolate-variables)",
+                    Fore.YELLOW,
+                )
+            )
+
+    def _declared_depends(self, name):
+        test_map = self.suite.get("test_map") or {}
+        seen = set()
+        pending = list((test_map.get(name) or {}).get("depends") or [])
+        while pending:
+            current = pending.pop()
+            if current in seen:
+                continue
+            seen.add(current)
+            pending.extend((test_map.get(current) or {}).get("depends") or [])
+        return seen
+
     def _setup_saves(self, test):
         names = set()
         seen = set()
@@ -1830,7 +1864,7 @@ class Engine:
     def _matches_tags(self, test):
         return self._matches_filter(test)
 
-    def _announce(self, test, role):
+    def _announce(self, test, role, display_name=None):
         if self.verbosity < 1:
             return
         if role == "test" and len(self._stack) == 1:
@@ -1839,7 +1873,7 @@ class Engine:
         if role == "test":
             tags = test.get("tags") or []
             tag_part = self._paint(f"  [{', '.join(tags)}]", Style.DIM) if tags else ""
-            self._print(f"{indent}{test['name']}{tag_part}")
+            self._print(f"{indent}{display_name or test['name']}{tag_part}")
             return
         self._print(self._paint(f"{indent}{role} {test['name']}", Style.DIM))
 
@@ -1942,6 +1976,14 @@ def _as_list(value):
     if isinstance(value, (list, tuple, set)):
         return list(value)
     return [value]
+
+
+def _example_row_name(name, row):
+    """``Test [first-cell]`` for an EXAMPLES row (first non-empty cell), else ``Test``."""
+    if not row:
+        return name
+    label = next((value for value in row.values() if value), "row")
+    return f"{name} [{label}]"
 
 
 def _norm_operator(operator):

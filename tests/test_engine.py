@@ -1885,3 +1885,134 @@ TEST: Cgnat
     assert result.tests[0].status == "failed"
     assert "Blocked" in (result.tests[0].error or "")
 
+
+
+def test_body_bare_variables_are_sent_as_json_values(http_server):
+    http_server.on("POST", "/settings", json={"ok": True})
+    http_server.on("POST", "/login", json={"user": {"id": 7, "roles": ["admin"]}})
+    result, _, _ = run_dsl(
+        _suite(
+            http_server,
+            """
+SET: days 30
+SET: enabled true
+TEST: Login
+  POST: /login
+  SAVE: user FROM $.user
+TEST: Settings
+SETUP: Login
+  POST: /settings
+  BODY: {"retention_days": ${days}, "on": ${enabled}, "owner": ${user}, "note": "keep ${days}", "items": [${days}, ${missing_ok}]}
+  EXPECT: status == 200
+""",
+        ),
+        variables={"missing_ok": "plain text"},
+    )
+    assert result.ok, result
+    sent = http_server.requests[-1]["json"]
+    assert sent == {
+        "retention_days": 30,
+        "on": True,
+        "owner": {"id": 7, "roles": ["admin"]},
+        "note": "keep 30",
+        "items": [30, "plain text"],
+    }
+
+
+def test_examples_rows_are_announced_and_summarized_with_row_label(http_server):
+    http_server.on("GET", "/me", json={"ok": True})
+    result, engine, output = run_dsl(
+        _suite(
+            http_server,
+            """
+TEST: Bad payload
+EXAMPLES:
+case,code
+short,200
+long,500
+  GET: /me
+  EXPECT: status == ${code}
+""",
+        ),
+    )
+    assert not result.ok
+    assert "Bad payload [short]" in output
+    assert "Bad payload [long]" in output
+    assert engine.success == ["Bad payload [short]"]
+    assert [name for name, _ in engine.failures] == ["Bad payload [long]"]
+    assert [item.name for item in result.tests] == ["Bad payload [short]", "Bad payload [long]"]
+
+
+@pytest.mark.parametrize("verbosity, shown", [(0, False), (1, True)])
+def test_saved_lines_hidden_in_quiet_mode(http_server, verbosity, shown):
+    http_server.on("POST", "/login", json={"token": "t-1"})
+    http_server.on("GET", "/me", json={"ok": True})
+    result, _, output = run_dsl(
+        _suite(
+            http_server,
+            """
+HELPER: Sign in
+  POST: /login
+  SAVE: token FROM $.token
+TEST: Uses a helper
+SETUP: Sign in
+  GET: /me
+  EXPECT: status == 200
+""",
+        ),
+        verbosity=verbosity,
+    )
+    assert result.ok
+    assert ("saved token=" in output) is shown
+
+
+LEAK_SUITE = """
+TEST: Create user
+  POST: /users
+  SAVE: userId FROM $.id
+TEST: Get user without creating one
+  GET: /users/${userId}
+  EXPECT: status == 200
+"""
+
+
+def _leak_server(http_server):
+    http_server.on("POST", "/users", status=201, json={"id": "u-123"})
+    http_server.on("GET", "/users/u-123", json={"id": "u-123"})
+
+
+def test_serial_run_warns_when_test_reads_another_tests_save(http_server):
+    _leak_server(http_server)
+    result, _, output = run_dsl(_suite(http_server, LEAK_SUITE))
+    assert result.ok
+    assert "'Get user without creating one' uses ${userId} saved by 'Create user'" in output
+    assert "--isolate-variables" in output
+
+
+def test_isolate_variables_resets_saves_between_tests(http_server):
+    _leak_server(http_server)
+    result, engine, output = run_dsl(_suite(http_server, LEAK_SUITE), isolate_variables=True)
+    assert not result.ok
+    assert [name for name, _ in engine.failures] == ["Get user without creating one"]
+    assert "Undefined variable ${userId}" in engine.failures[0][1]
+    assert "warning:" not in output
+
+
+def test_isolate_variables_keeps_setup_saves(http_server):
+    _leak_server(http_server)
+    result, _, output = run_dsl(
+        _suite(http_server, LEAK_SUITE.replace("TEST: Get user without creating one\n", "TEST: Get user\nSETUP: Create user\n")),
+        isolate_variables=True,
+    )
+    assert result.ok
+    assert "warning:" not in output
+
+
+def test_no_order_warning_for_setup_or_depends(http_server):
+    _leak_server(http_server)
+    for header in ("SETUP: Create user", "DEPENDS: Create user"):
+        result, _, output = run_dsl(
+            _suite(http_server, LEAK_SUITE.replace("TEST: Get user without creating one\n", f"TEST: Get user\n{header}\n"))
+        )
+        assert result.ok, header
+        assert "warning:" not in output, header
