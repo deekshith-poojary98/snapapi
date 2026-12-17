@@ -2016,3 +2016,50 @@ def test_no_order_warning_for_setup_or_depends(http_server):
         )
         assert result.ok, header
         assert "warning:" not in output, header
+
+
+@pytest.mark.parametrize(
+    "check, ok",
+    [
+        ('json $.ids same-items ["c", "a", "b"]', True),
+        ('json $.ids equals-unordered ["b", "c", "a"]', True),
+        ('json $.ids same-items ["a", "b"]', False),
+        ('json $.ids same-items ["a", "a", "b", "c"]', False),
+        ('json $.dupes same-items ["a", "b", "a"]', True),
+        ('json $.dupes same-items ["a", "b", "b"]', False),
+        ('json $.objs same-items [{"id": 2}, {"id": 1}]', True),
+        ('json $.flags same-items [1, 0]', False),
+        ('json $.items[*].id same-items [2, 1]', True),
+        ('json $.missing same-items []', False),
+    ],
+)
+def test_expect_same_items(http_server, check, ok):
+    http_server.on(
+        "GET",
+        "/payload",
+        json={
+            "ids": ["a", "b", "c"],
+            "dupes": ["a", "a", "b"],
+            "objs": [{"id": 1}, {"id": 2}],
+            "flags": [True, False],
+            "items": [{"id": 1}, {"id": 2}],
+        },
+    )
+    result, _, _ = run_dsl(_suite(http_server, f"""
+TEST: Same
+  GET: /payload
+  EXPECT: {check}
+"""))
+    assert result.ok is ok, result.tests[0].error
+
+
+def test_expect_same_items_failure_names_missing_and_extra(http_server):
+    http_server.on("GET", "/payload", json={"ids": ["overview", "overview", "history"]})
+    result, _, _ = run_dsl(_suite(http_server, """
+TEST: Same
+  GET: /payload
+  EXPECT: json $.ids same-items ["overview", "history", "account"]
+"""))
+    assert not result.ok
+    error = result.tests[0].error
+    assert "missing ['account']" in error and "extra ['overview']" in error

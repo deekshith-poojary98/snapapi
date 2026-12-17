@@ -371,3 +371,62 @@ def test_loading_pytest_plugin_has_no_side_effects():
     )
     proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr
+
+
+def _write_dir_suites(tmp_path, server):
+    server.on("GET", "/ok", json={"ok": True})
+    server.on("GET", "/bad", status=500, json={})
+    server.on("POST", "/login", json={"token": "t"})
+    folder = tmp_path / "suites"
+    folder.mkdir()
+    _write_suite(folder / "a.sapi", server, "TEST: A ok\n  GET: /ok\n  EXPECT: status == 200\n")
+    _write_suite(folder / "b.sapi", server, "TEST: B bad\n  GET: /bad\n  EXPECT: status == 200\n")
+    _write_suite(folder / "_common.sapi", server, "HELPER: Sign in\n  POST: /login\n")
+    return folder
+
+
+def test_cli_prints_grand_total_for_several_files(http_server, tmp_path, monkeypatch, capsys):
+    folder = _write_dir_suites(tmp_path, http_server)
+    monkeypatch.chdir(tmp_path)
+    assert main([str(folder), "-q", "--no-color"]) == 1
+    out = capsys.readouterr().out
+    total = [line for line in out.splitlines() if "Total:" in line]
+    assert len(total) == 1
+    assert "1 passed  1 failed  in 2 files" in total[0]
+    assert "- suites/b.sapi :: B bad:" in out
+
+
+def test_cli_no_grand_total_for_one_file(http_server, tmp_path, monkeypatch, capsys):
+    folder = _write_dir_suites(tmp_path, http_server)
+    monkeypatch.chdir(tmp_path)
+    assert main([str(folder / "a.sapi"), "-q", "--no-color"]) == 0
+    assert "Total:" not in capsys.readouterr().out
+
+
+def test_cli_directory_run_skips_helper_only_files(http_server, tmp_path, monkeypatch, capsys):
+    folder = _write_dir_suites(tmp_path, http_server)
+    monkeypatch.chdir(tmp_path)
+    main([str(folder), "--no-color"])
+    assert "SnapAPI  CLI" in capsys.readouterr().out
+    # The helper file is not run as a suite: two suites, not three.
+    main([str(folder), "--no-color", "-q"])
+    out = capsys.readouterr().out
+    assert out.count("passed  ") == 3  # two per-file summaries + the total
+    main([str(folder), "--no-color", "-v"])
+    assert "_common.sapi: no TEST (helpers only)" in capsys.readouterr().out
+
+
+def test_cli_named_helper_only_file_still_runs(http_server, tmp_path, monkeypatch, capsys):
+    folder = _write_dir_suites(tmp_path, http_server)
+    monkeypatch.chdir(tmp_path)
+    assert main([str(folder / "_common.sapi"), "-q", "--no-color"]) == 0
+    assert "0 passed  0 failed" in capsys.readouterr().out
+
+
+def test_cli_directory_with_only_helper_files_is_an_error(http_server, tmp_path, monkeypatch, capsys):
+    folder = tmp_path / "lib"
+    folder.mkdir()
+    _write_suite(folder / "_common.sapi", http_server, "HELPER: Sign in\n  POST: /login\n")
+    monkeypatch.chdir(tmp_path)
+    assert main([str(folder)]) == 2
+    assert "only define helpers" in capsys.readouterr().err

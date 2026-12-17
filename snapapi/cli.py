@@ -5,7 +5,9 @@ import sys
 import time
 from pathlib import Path
 
-from snapapi.engine import Engine
+from colorama import Fore, Style
+
+from snapapi.engine import Engine, _should_color, format_duration, helper_names
 from snapapi.exceptions import ParseError, SnapAPIError
 from snapapi.fmt import format_file
 from snapapi.history import append_history, format_history, read_history, read_last_failed, write_last_run
@@ -221,7 +223,15 @@ def run_suites(
     verbosity=1,
     maxfail=None,
     color=None,
+    skip_helper_only=None,
 ):
+    """Run each suite file in turn.
+
+    ``skip_helper_only``: paths (found by expanding a directory) that are not
+    run when they define no tests of their own, e.g. a file of HELPERs that
+    other suites IMPORT.
+    """
+    skippable = {Path(item).resolve() for item in (skip_helper_only or ())}
     parser = TestParser()
     loaded = list(listeners or [])
     results = []
@@ -231,6 +241,10 @@ def run_suites(
             resolved_env = resolve_env_file(env_file, file_path)
             variables = base_variables(env_file=resolved_env, extra=extra_vars)
             suite = parser.parse(file_path)
+            if not names and Path(file_path).resolve() in skippable and not _has_runnable_tests(suite):
+                if verbosity >= 2:
+                    print(f"  skipped {file_path}: no TEST (helpers only)")
+                continue
             engine = Engine(
                 suite,
                 variables=dict(variables),
@@ -277,6 +291,59 @@ def run_suites(
         if close_listeners:
             finish_listeners(loaded)
     return results
+
+
+def _has_runnable_tests(suite):
+    helpers = helper_names(suite)
+    return any(test["name"] not in helpers for test in suite.get("tests") or [])
+
+
+def _print_grand_total(results, color=None):
+    """One line adding up every suite, printed after the per-file summaries."""
+    use_color = _should_color(sys.stdout, color)
+
+    def paint(text, *styles):
+        return "".join(styles) + text + Style.RESET_ALL if use_color and styles else text
+
+    passed = sum(result.passed for result in results)
+    failed = sum(result.failed for result in results)
+    skipped = sum(result.skipped for result in results)
+    duration = sum(result.duration_ms or 0 for result in results)
+    files = len(results)
+    parts = [
+        paint(f"{passed} passed", Fore.GREEN if passed else Style.DIM),
+        paint(f"{failed} failed", Fore.RED if failed else Style.DIM),
+    ]
+    if skipped:
+        parts.append(paint(f"{skipped} skipped", Fore.YELLOW))
+    parts.append(paint(f"in {files} files", Style.DIM))
+    parts.append(paint(format_duration(duration), Style.DIM))
+    print(f"  {paint('Total:', Style.BRIGHT)} {'  '.join(parts)}")
+    rows = []
+    for result in results:
+        label = _suite_label(result)
+        if result.error:
+            rows.append((label, result.error_name or "SUITE-SETUP", result.error))
+        for test in result.tests:
+            if test.status == "failed":
+                rows.append((label, test.name, test.error))
+    if rows:
+        print(paint("  Failed:", Fore.RED))
+        for label, name, error in rows:
+            first = ((error or "failed").splitlines() or ["failed"])[0]
+            print(f"    {paint(f'- {label} :: {name}:', Fore.RED)} {paint(first, Fore.RED)}")
+    print()
+
+
+def _suite_label(result):
+    source = result.source
+    if source and source != "<string>":
+        path = Path(source)
+        try:
+            return str(path.resolve().relative_to(Path.cwd()))
+        except ValueError:
+            return str(path)
+    return result.name or "suite"
 
 
 def main(argv=None):
@@ -331,6 +398,8 @@ def _run_from_args(args):
     if getattr(args, "collect_only", False):
         return _collect_from_args(args)
     files = collect_files(args.paths)
+    named = {Path(raw).resolve() for raw in args.paths if Path(raw).is_file()}
+    from_dirs = [path for path in files if path.resolve() not in named]
     report_specs = parse_report_specs(args.report)
     extra = {}
     if args.profile:
@@ -396,7 +465,12 @@ def _run_from_args(args):
         verbosity=_verbosity(args),
         maxfail=maxfail,
         color=_color_mode(args),
+        skip_helper_only=from_dirs,
     )
+    if not results and files:
+        raise SnapAPIError("No tests to run: the suite files found only define helpers")
+    if len(results) > 1:
+        _print_grand_total(results, color=_color_mode(args))
     write_last_run(results)
     append_history(results)
     if report_specs:
@@ -641,8 +715,6 @@ def _print_durations(results, limit):
         rows = rows[:limit]
     if not rows:
         return
-    from snapapi.engine import format_duration
-
     print()
     print(f"  slowest {len(rows)} durations")
     for duration_ms, suite, name in rows:

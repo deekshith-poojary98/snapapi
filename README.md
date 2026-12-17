@@ -317,6 +317,7 @@ EXPECT: json $.tags contains-only ["a","b"]
 EXPECT: json $.tags contains-any ["admin","owner"]
 EXPECT: json $.events contains-sequence ["created","paid"]
 EXPECT: json $.roles subset-of ["admin","editor","viewer"]
+EXPECT: json $.modules[*].id same-items ["overview","history","account"]
 EXPECT: json $ contains-keys ["id","email"]
 EXPECT: json $ not contains-keys ["password"]
 EXPECT: json $.ids unique
