@@ -152,6 +152,7 @@ Options:
 | `--durations N` | Show the N slowest tests |
 | `--profile stage` | Load `environments/stage.env`, `.snapapi/stage.env`, or `stage.env` |
 | `--workers N` | Run independent tests in parallel (SAVE is isolated per test; sibling SAVE falls back to sequential) |
+| `--isolate-variables` | Reset SAVE values after each test: a test sees only env/`SET` values, its `SETUP` chain and its own SAVEs. Without it, a serial run warns when a test reads a value another test saved |
 | `--grep regex` | Filter tests by name/description |
 | `--lf` / `--last-failed` | Re-run failures from `.snapapi/last-run.json` (matches file + suite + name, including `Test [row]`) |
 | `--ff` / `--failed-first` | Run last-failed tests first, then the rest |
@@ -406,6 +407,13 @@ def test_marked(snapapi_run, request):
 ```
 
 `snapapi_run(path, **engine_kwargs)` returns `SuiteResult` and fails the pytest case when the suite is not ok. Pass `plugins={"hmac": hmac}` if you are not using `extensions/`.
+
+The plugin loads automatically in any environment where pysnapapi is installed (it is registered as a `pytest11` entry point). Loading it only adds the `snapapi_run` fixture and the `snapapi` marker; SnapAPI itself is imported the first time a test uses `snapapi_run`. If you install pysnapapi only for the CLI and don't want the plugin in a project's pytest runs, turn it off:
+
+```toml
+[tool.pytest.ini_options]
+addopts = "-p no:snapapi"
+```
 
 ## Project layout
 

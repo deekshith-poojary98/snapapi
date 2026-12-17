@@ -508,7 +508,7 @@ function analyze(text, options = {}) {
             }
             let parsed;
             try {
-                parsed = JSON.parse(event.value);
+                parsed = parseJsonAllowingBareVars(event.value, event.keyword);
             } catch (err) {
                 const detail = err && err.message ? err.message.split("\n")[0] : "invalid";
                 push(event, `Invalid JSON: ${detail}`);
@@ -524,6 +524,62 @@ function analyze(text, options = {}) {
     });
 
     return diagnostics;
+}
+
+// BODY / DATA / GRAPHQL may use ${name} as a bare JSON value ({"n": ${n}});
+// the CLI substitutes it before sending, so lint it as a placeholder.
+const BARE_VAR_KEYWORDS = new Set(["BODY", "DATA", "GRAPHQL"]);
+
+function markBareVars(text) {
+    let out = "";
+    let inString = false;
+    let escape = false;
+    for (let i = 0; i < text.length; i += 1) {
+        const char = text[i];
+        if (inString) {
+            out += char;
+            if (escape) {
+                escape = false;
+            } else if (char === "\\") {
+                escape = true;
+            } else if (char === '"') {
+                inString = false;
+            }
+            continue;
+        }
+        if (char === '"') {
+            inString = true;
+            out += char;
+            continue;
+        }
+        const match = char === "$" ? /^\$\{[A-Za-z_][A-Za-z0-9_]*\}/.exec(text.slice(i)) : null;
+        if (match) {
+            out += "null";
+            i += match[0].length - 1;
+            continue;
+        }
+        out += char;
+    }
+    return out;
+}
+
+function parseJsonAllowingBareVars(text, keyword) {
+    try {
+        return JSON.parse(text);
+    } catch (err) {
+        if (!BARE_VAR_KEYWORDS.has(String(keyword || "").toUpperCase())) {
+            throw err;
+        }
+        const marked = markBareVars(text);
+        if (marked === text) {
+            throw err;
+        }
+        try {
+            return JSON.parse(marked);
+        } catch (_ignored) {
+            throw err;
+        }
+    }
 }
 
 module.exports = {

@@ -146,3 +146,12 @@ test("BODY form is not treated as JSON", () => {
 `);
     assert.equal(findings.length, 0);
 });
+
+test("allows ${var} as a bare JSON value in BODY but not in HEADERS", () => {
+    const body = dsl.analyze('TEST: T\n  POST: /x\n  BODY: {"days": ${days}, "s": "${days}"}\n');
+    assert.ok(!body.some((item) => /Invalid JSON/.test(item.message)));
+    const broken = dsl.analyze('TEST: T\n  POST: /x\n  BODY: {"days": ${days},}\n');
+    assert.ok(broken.some((item) => /Invalid JSON/.test(item.message)));
+    const headers = dsl.analyze('HEADERS: {"X-Days": ${days}}\nTEST: T\n  GET: /x\n');
+    assert.ok(headers.some((item) => /Invalid JSON/.test(item.message)));
+});

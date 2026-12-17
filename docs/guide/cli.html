@@ -74,6 +74,7 @@ snapapi tests/</code></pre>
           <tr><td><code>--durations N</code></td><td>Show the N slowest tests after the run (<code>0</code> = all).</td></tr>
           <tr><td><code>--color yes|no|auto</code> / <code>--no-color</code></td><td>Force or disable ANSI color.</td></tr>
           <tr><td><code>--workers N</code></td><td>Run independent tests in parallel (threads in one process). SAVE is isolated per test; sibling SAVE or any <code>DEPENDS</code> falls back to sequential. <code>DEPENDS</code> also pulls named tests forward (file order otherwise). Plugin functions must be thread-safe: module-level mutable state is shared. SnapAPI variables are not. See <a href="plugins.html#state">CALL</a>.</td></tr>
+          <tr><td><code>--isolate-variables</code></td><td>Reset SAVE values after each test, so a test sees only env and <code>SET</code> values, its <code>SETUP</code> chain and its own SAVEs. Without it, a serial run keeps SAVE values between tests and prints a warning when a test reads a value that another test (not its <code>SETUP</code> or <code>DEPENDS</code>) saved, since that test passes or fails depending on run order.</td></tr>
           <tr><td><code>--reruns N</code></td><td>Re-run failed tests up to N times (distinct from <code>EXPECT RETRY</code>).</td></tr>
           <tr><td><code>--include-skipped</code> / <code>--include-quarantine</code></td><td>Run tests marked SKIP or QUARANTINE.</td></tr>
           <tr><td><code>--mode record|replay|record-on-miss</code></td><td>VCR cassettes under <code>.snapapi/cassettes/</code>.</td></tr>
