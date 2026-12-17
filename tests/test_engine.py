@@ -2086,3 +2086,155 @@ EXAMPLES: [{"id": 7, "on": true}]
     bodies = [req["json"] for req in http_server.requests if req["method"] == "POST"]
     assert bodies == [{"display_name": "J"}, {"display_name": 42}]
     assert [t.name for t in result.tests] == ["Bad name [one letter]", "Bad name [not text]", "By id [7]"]
+
+
+LOGIN_COOKIES = [
+    "access_token=a-1; Path=/; HttpOnly; Secure; SameSite=Lax; Expires=Thu, 01 Jan 2099 00:00:00 GMT",
+    "refresh_token=r-1; Path=/auth; HttpOnly; SameSite=Strict; Max-Age=3600",
+    "theme=dark; Path=/",
+]
+
+
+def _cookie_server(http_server):
+    http_server.on("POST", "/login", json={"ok": True}, headers={"Set-Cookie": LOGIN_COOKIES})
+    http_server.on(
+        "POST",
+        "/logout",
+        json={"ok": True},
+        headers={"Set-Cookie": "access_token=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT"},
+    )
+    http_server.on("GET", "/echo", json={"ok": True})
+
+
+def _sent_cookie(http_server, index=-1):
+    return http_server.requests[index]["headers"].get("Cookie", "")
+
+
+def test_expect_cookie_attributes_from_set_cookie(http_server):
+    _cookie_server(http_server)
+    result, _, _ = run_dsl(_suite(http_server, """
+TEST: Login cookies
+  POST: /login
+  EXPECT: cookie access_token exists
+  EXPECT: cookie access_token httponly
+  EXPECT: cookie access_token secure
+  EXPECT: cookie access_token samesite lax
+  EXPECT: cookie access_token == a-1
+  EXPECT: cookie access_token expires contains 2099
+  EXPECT: cookie refresh_token path == /auth
+  EXPECT: cookie refresh_token samesite Strict
+  EXPECT: cookie refresh_token not secure
+  EXPECT: cookie refresh_token max-age == 3600
+  EXPECT: cookie theme not httponly
+  EXPECT: cookie missing absent
+"""))
+    assert result.ok, result.tests[0].error
+
+
+@pytest.mark.parametrize(
+    "check, message",
+    [
+        ("cookie theme httponly", "should be Httponly"),
+        ("cookie access_token not secure", "should not be Secure"),
+        ("cookie access_token samesite strict", "expected 'strict', got 'lax'"),
+        ("cookie theme samesite lax", "has no samesite attribute"),
+        ("cookie nope httponly", "this response did not set it"),
+        ("cookie nope exists", "should exist"),
+        ("cookie theme absent", "should be absent"),
+    ],
+)
+def test_expect_cookie_failures(http_server, check, message):
+    _cookie_server(http_server)
+    result, _, _ = run_dsl(_suite(http_server, f"""
+TEST: Fails
+  POST: /login
+  EXPECT: {check}
+"""))
+    assert not result.ok
+    assert message in result.tests[0].error
+
+
+def test_cookie_absent_after_logout_expires_it(http_server):
+    _cookie_server(http_server)
+    result, _, _ = run_dsl(_suite(http_server, """
+TEST: Logout
+  POST: /login
+  EXPECT: cookie access_token exists
+  POST: /logout
+  EXPECT: cookie access_token absent
+  EXPECT: cookie theme exists
+"""))
+    assert result.ok, result.tests[0].error
+
+
+def test_cookie_and_clear_cookies_change_the_jar(http_server):
+    _cookie_server(http_server)
+    # Like HEADER, COOKIE / CLEAR-COOKIES under a request apply before that request.
+    result, _, _ = run_dsl(_suite(http_server, """
+SET: old r-0
+TEST: Jar
+COOKIE: tracking=t1
+  POST: /login
+  GET: /echo
+  GET: /echo
+  COOKIE: refresh_token=${old}
+  COOKIE: extra=x PATH /
+  GET: /echo
+  CLEAR-COOKIES: theme, extra
+  GET: /echo
+  CLEAR-COOKIES:
+  EXPECT: cookie theme absent
+"""))
+    assert result.ok, result.tests[0].error
+    login, plain, replaced, cleared_some, cleared_all = [
+        _sent_cookie(http_server, i) for i in range(len(http_server.requests))
+    ]
+    assert login == "tracking=t1"
+    # access_token is Secure (not sent over http); refresh_token has Path=/auth.
+    assert "theme=dark" in plain and "access_token" not in plain and "refresh_token" not in plain
+    assert "refresh_token=r-0" in replaced and "extra=x" in replaced and "theme=dark" in replaced
+    assert "theme" not in cleared_some and "extra" not in cleared_some
+    assert "tracking=t1" in cleared_some and "refresh_token=r-0" in cleared_some
+    assert cleared_all == ""
+
+
+def test_cookie_line_with_undefined_variable_fails_the_test(http_server):
+    _cookie_server(http_server)
+    result, _, _ = run_dsl(_suite(http_server, """
+TEST: Undefined
+  GET: /echo
+  COOKIE: sid=${nope}
+"""))
+    assert not result.ok
+    assert "Undefined variable ${nope}" in result.tests[0].error
+
+
+def test_cookie_check_sees_set_cookie_from_redirect(http_server):
+    http_server.on(
+        "POST",
+        "/sso",
+        status=302,
+        text="",
+        headers={"Location": "/home", "Set-Cookie": "sid=s-1; Path=/; HttpOnly"},
+    )
+    http_server.on("GET", "/home", json={"ok": True})
+    result, _, _ = run_dsl(_suite(http_server, """
+TEST: SSO
+  POST: /sso
+  EXPECT: status == 200
+  EXPECT: cookie sid httponly
+  EXPECT: cookie sid exists
+"""))
+    assert result.ok, result.tests[0].error
+
+
+def test_set_cookie_split_keeps_expires_commas():
+    from types import SimpleNamespace
+
+    from snapapi.engine import _response_set_cookie
+
+    joined = ", ".join(LOGIN_COOKIES)
+    response = SimpleNamespace(headers={"Set-Cookie": joined}, history=[])
+    access = _response_set_cookie(response, "access_token")
+    assert access["attrs"]["expires"] == "Thu, 01 Jan 2099 00:00:00 GMT"
+    assert _response_set_cookie(response, "theme")["value"] == "dark"

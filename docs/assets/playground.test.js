@@ -111,6 +111,21 @@ EXAMPLES: [
   }
 }
 
+async function testCookieUnsupported() {
+  for (const src of [
+    "SUITE: X\nTEST: T\n  GET: /x\n  COOKIE: a=1\n",
+    "SUITE: X\nTEST: T\n  GET: /x\n  CLEAR-COOKIES:\n",
+    "SUITE: X\nTEST: T\n  GET: /x\n  EXPECT: cookie a httponly\n",
+  ]) {
+    try {
+      pg.parse(src);
+      throw new Error("cookie feature should throw in the playground: " + src);
+    } catch (err) {
+      assert(/not available in the playground/.test(err.message), err.message);
+    }
+  }
+}
+
 async function testUnknownKeyword() {
   try {
     pg.parse("SUITE: X\nBANANA: yes\n");
@@ -380,6 +395,7 @@ async function main() {
   await testUnsupported();
   await testExamples();
   await testJsonExamples();
+  await testCookieUnsupported();
   await testUnknownKeyword();
   await testSpacedKeyword();
   await testJsonPath();

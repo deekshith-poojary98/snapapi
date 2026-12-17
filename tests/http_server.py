@@ -146,7 +146,9 @@ class _Handler(BaseHTTPRequestHandler):
         headers["Connection"] = "close"
         self.send_response(status)
         for key, value in headers.items():
-            self.send_header(key, str(value))
+            # A list sends the header once per item (e.g. several Set-Cookie).
+            for item in value if isinstance(value, (list, tuple)) else [value]:
+                self.send_header(key, str(item))
         self.end_headers()
         if self.command != "HEAD" and raw:
             self.wfile.write(raw)

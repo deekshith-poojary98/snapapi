@@ -748,6 +748,11 @@ class Engine:
             self._print_error(str(exc), under_request=False)
             return False, str(exc), []
         self._client = client
+        try:
+            self._apply_cookie_ops(test.get("cookie_ops"), client)
+        except SnapAPIError as exc:
+            self._print_error(str(exc), under_request=False)
+            return False, str(exc), []
         self._oauth_bearer = None
         oauth = test.get("oauth2") or self.suite.get("oauth2")
         if oauth:
@@ -768,6 +773,7 @@ class Engine:
         method = step["action"]
         try:
             self._apply_preps(step)
+            self._apply_cookie_ops(step.get("cookie_ops"), client)
             endpoint = self._interp(step["endpoint"])
             query = self._interp(step.get("query") or {})
             endpoint = merge_query(endpoint, query)
@@ -1117,6 +1123,8 @@ class Engine:
             self._check_json(check, response)
         elif check_type == "HEADER":
             self._check_header(check, response)
+        elif check_type == "COOKIE":
+            self._check_cookie(check, response)
         elif check_type == "SCHEMA":
             self._check_schema(check, response)
         elif check_type == "DURATION":
@@ -1249,6 +1257,74 @@ class Engine:
                 assert actual != expected, f"Header {name} expected not {expected!r}, got {actual!r}"
             return
         _assert_value(actual, operator, expected, f"Header {name}")
+
+    def _apply_cookie_ops(self, ops, client):
+        """COOKIE / CLEAR-COOKIES, in file order, on the client's cookie jar."""
+        if not ops:
+            return
+        jar = client.session.cookies
+        for op in ops:
+            if op["kind"] == "clear":
+                names = {self._interp(name) for name in op.get("names") or []}
+                if not names:
+                    jar.clear()
+                    continue
+                _remove_cookies(jar, lambda cookie: cookie.name in names)
+                continue
+            name = self._interp(op["name"])
+            value = self._interp(op["value"])
+            if not isinstance(value, str):
+                from snapapi.plugins import format_extension_value
+
+                value = format_extension_value(value) if isinstance(value, (dict, list, bool)) else str(value)
+            path = self._interp(op["path"]) if op.get("path") else None
+            domain = self._interp(op["domain"]) if op.get("domain") else ""
+            # Replace, not add: drop any cookie of that name (and path, if given).
+            _remove_cookies(jar, lambda cookie: cookie.name == name and (path is None or cookie.path == path))
+            jar.set(name, value, path=path or "/", domain=domain)
+
+    def _check_cookie(self, check, response):
+        name = self._interp(check["name"])
+        operator = check["operator"]
+        if operator in ("EXISTS", "ABSENT"):
+            # The jar: what the next request would send (an expired Set-Cookie removes it).
+            client = getattr(self, "_client", None)
+            jar = client.session.cookies if client is not None else None
+            found = [cookie for cookie in (jar or []) if cookie.name == name]
+            if operator == "EXISTS":
+                assert found, f"Cookie {name} should exist (not in the cookie jar after this response)"
+            else:
+                shown = ", ".join(repr(cookie.value) for cookie in found)
+                assert not found, f"Cookie {name} should be absent, but the cookie jar has {shown}"
+            return
+        cookie = _response_set_cookie(response, name)
+        if cookie is None:
+            raise AssertionError(f"Cookie {name}: this response did not set it (no Set-Cookie for {name})")
+        attribute = check["attribute"]
+        label = f"Cookie {name}" if attribute == "value" else f"Cookie {name} {attribute}"
+        if operator in ("SET", "NOT SET"):
+            present = attribute in cookie["attrs"]
+            if operator == "SET":
+                assert present, f"Cookie {name} should be {attribute.capitalize()}: {cookie['raw']}"
+            else:
+                assert not present, f"Cookie {name} should not be {attribute.capitalize()}: {cookie['raw']}"
+            return
+        if attribute == "value":
+            actual = cookie["value"]
+        else:
+            actual = cookie["attrs"].get(attribute)
+            if actual is None:
+                raise AssertionError(f"Cookie {name} has no {attribute} attribute: {cookie['raw']}")
+        expected = self._interp(check.get("value"))
+        if attribute == "samesite":
+            actual, expected = str(actual).lower(), str(expected).lower()
+        expected = str(expected)
+        if operator == "==":
+            assert actual == expected, f"{label} expected {expected!r}, got {actual!r}"
+        elif operator == "!=":
+            assert actual != expected, f"{label} expected not {expected!r}, got {actual!r}"
+        else:
+            _assert_value(actual, _norm_operator(operator), expected, label)
 
     def _check_schema(self, check, response):
         try:
@@ -1976,6 +2052,57 @@ def _as_list(value):
     if isinstance(value, (list, tuple, set)):
         return list(value)
     return [value]
+
+
+def _remove_cookies(jar, predicate):
+    for cookie in list(jar):
+        if predicate(cookie):
+            jar.clear(cookie.domain, cookie.path, cookie.name)
+
+
+SET_COOKIE_SPLIT_RE = re.compile(r",\s*(?=[^;,=\s]+=)")
+
+
+def _set_cookie_headers(response):
+    """Every Set-Cookie header of the response and any redirects before it,
+    one string per header (``requests`` joins them with commas otherwise)."""
+    values = []
+    for item in list(getattr(response, "history", None) or []) + [response]:
+        raw_headers = getattr(getattr(item, "raw", None), "headers", None)
+        found = None
+        if raw_headers is not None and hasattr(raw_headers, "getlist"):
+            found = list(raw_headers.getlist("Set-Cookie"))
+        if not found:
+            joined = (getattr(item, "headers", None) or {}).get("Set-Cookie")
+            if isinstance(joined, (list, tuple)):
+                found = [str(value) for value in joined]
+            elif joined:
+                # An Expires date has a comma too; split only before "name=".
+                found = SET_COOKIE_SPLIT_RE.split(str(joined))
+        values.extend(found or [])
+    return values
+
+
+def _parse_set_cookie(header):
+    parts = [part.strip() for part in str(header).split(";")]
+    name, _, value = parts[0].partition("=")
+    attrs = {}
+    for part in parts[1:]:
+        if not part:
+            continue
+        key, sep, attr_value = part.partition("=")
+        attrs[key.strip().lower()] = attr_value.strip() if sep else ""
+    return {"name": name.strip(), "value": value.strip().strip('"'), "attrs": attrs, "raw": str(header).strip()}
+
+
+def _response_set_cookie(response, name):
+    """The last Set-Cookie for ``name`` in the response chain, parsed."""
+    match = None
+    for header in _set_cookie_headers(response):
+        parsed = _parse_set_cookie(header)
+        if parsed["name"] == name:
+            match = parsed
+    return match
 
 
 def _example_row_name(name, row):

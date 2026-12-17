@@ -155,3 +155,10 @@ test("allows ${var} as a bare JSON value in BODY but not in HEADERS", () => {
     const headers = dsl.analyze('HEADERS: {"X-Days": ${days}}\nTEST: T\n  GET: /x\n');
     assert.ok(headers.some((item) => /Invalid JSON/.test(item.message)));
 });
+
+test("accepts COOKIE and CLEAR-COOKIES", () => {
+    const findings = dsl.analyze(
+        "SUITE: S\nCOOKIE: theme=dark\nTEST: T\n  GET: /x\n  COOKIE: sid=1 PATH /\n  CLEAR-COOKIES:\n  EXPECT: cookie sid httponly\n",
+    );
+    assert.deepEqual(findings, []);
+});

@@ -64,6 +64,8 @@ KNOWN_KEYWORDS = {
     "WAIT",
     "SET",
     "CALL",
+    "COOKIE",
+    "CLEAR-COOKIES",
 } | set(HTTP_METHODS)
 EXPECT_RETRY_RE = re.compile(
     r"\sRETRY\s+(\d+)(?:\s+ON\s+(\S+))?(?:\s+BACKOFF\s+(\S+))?\s*$",
@@ -78,7 +80,7 @@ WAIT_TAIL_RE = re.compile(
     re.IGNORECASE,
 )
 EXPECT_KIND_RE = re.compile(
-    r"^(STATUS|CONTAINS|JSON|HEADER|BODY|SCHEMA|DURATION|OPENAPI|XPATH)(?:\s+|(?==)|$)(.*)$",
+    r"^(STATUS|CONTAINS|JSON|HEADER|COOKIE|BODY|SCHEMA|DURATION|OPENAPI|XPATH)(?:\s+|(?==)|$)(.*)$",
     re.IGNORECASE | re.DOTALL,
 )
 JSON_LENGTH_RE = re.compile(
@@ -176,6 +178,22 @@ SAVE_RE = re.compile(
 FILE_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s+FROM\s+(.+)$", re.IGNORECASE)
 CALL_RE = re.compile(
     r"^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?)\s*\((.*)\)\s*$"
+)
+COOKIE_SET_RE = re.compile(
+    r"^([^=;\s]+)=(.*?)(?:\s+PATH\s+(\S+))?(?:\s+DOMAIN\s+(\S+))?\s*$",
+    re.IGNORECASE,
+)
+COOKIE_PRESENCE_RE = re.compile(r"^(\S+)\s+(exists|present|absent|not\s+exists)\s*$", re.IGNORECASE)
+COOKIE_FLAG_RE = re.compile(r"^(\S+)\s+(not\s+)?(httponly|secure)\s*$", re.IGNORECASE)
+COOKIE_SAMESITE_RE = re.compile(r"^(\S+)\s+samesite\s+(?:(==|!=)\s+)?(\S+)\s*$", re.IGNORECASE)
+COOKIE_ATTR_RE = re.compile(
+    r"^(\S+)\s+(value|path|domain|max-age|expires)\s+"
+    r"(==|!=|contains|not\s+contains|matches|not\s+matches|starts-with|ends-with)\s+(.+)$",
+    re.IGNORECASE | re.DOTALL,
+)
+COOKIE_VALUE_RE = re.compile(
+    r"^(\S+)\s+(==|!=|contains|not\s+contains|matches|not\s+matches|starts-with|ends-with)\s+(.+)$",
+    re.IGNORECASE | re.DOTALL,
 )
 BODY_VAR_RE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
 TAG_SPLIT_RE = re.compile(r"[,\s]+")
@@ -448,6 +466,7 @@ class TestParser:
             "digest": None,
             "sets": [],
             "preps": [],
+            "cookie_ops": [],
             "tests": [],
             "test_map": {},
             "source": filename,
@@ -533,6 +552,7 @@ class TestParser:
                     "tags": [],
                     "base_url": suite.get("base_url"),
                     "headers": dict(suite.get("headers") or {}),
+                    "cookie_ops": list(suite.get("cookie_ops") or []),
                     "setup": None,
                     "teardown": None,
                     "depends": [],
@@ -605,6 +625,9 @@ class TestParser:
             elif keyword == "HEADER":
                 name, value = self._parse_header_line(rest, filename, lineno)
                 self._apply_headers({name: value}, suite, current_test, current_step)
+            elif keyword in ("COOKIE", "CLEAR-COOKIES"):
+                owner = current_step if current_step is not None else current_test if current_test is not None else suite
+                owner["cookie_ops"].append(self._parse_cookie_op(keyword, rest, filename, lineno))
             elif keyword == "QUERY":
                 self._require_step(current_step, keyword, filename, lineno)
                 self._apply_query(current_step, self._parse_query(rest, filename, lineno))
@@ -671,6 +694,12 @@ class TestParser:
         spaced = SPACED_KEYWORD_RE.match(stripped)
         if spaced:
             return spaced.group(1), spaced.group(2).strip()
+        if stripped.upper() == "CLEAR-COOKIES":
+            raise ParseError(
+                "CLEAR-COOKIES needs a colon: CLEAR-COOKIES:",
+                filename=filename,
+                lineno=lineno,
+            )
         raise ParseError(
             "Invalid line (expected KEYWORD: value)",
             filename=filename,
@@ -723,6 +752,7 @@ class TestParser:
             "body_type": "json",
             "files": [],
             "headers": {},
+            "cookie_ops": [],
             "query": {},
             "checks": [],
             "saves": [],
@@ -742,6 +772,25 @@ class TestParser:
             current_test["headers"].update(headers)
         else:
             suite["headers"].update(headers)
+
+    def _parse_cookie_op(self, keyword, rest, filename, lineno):
+        if keyword == "CLEAR-COOKIES":
+            names = [name.strip() for name in rest.split(",") if name.strip()]
+            return {"kind": "clear", "names": names}
+        match = COOKIE_SET_RE.match(rest)
+        if not match:
+            raise ParseError(
+                "COOKIE must look like: COOKIE: name=value [PATH /path] [DOMAIN host]",
+                filename=filename,
+                lineno=lineno,
+            )
+        return {
+            "kind": "set",
+            "name": match.group(1),
+            "value": _strip_quotes(match.group(2).strip()),
+            "path": match.group(3),
+            "domain": match.group(4),
+        }
 
     def _apply_query(self, step, params):
         step["query"].update(params)
@@ -939,6 +988,53 @@ class TestParser:
         if because:
             node["because"] = because
         return node
+
+    def _parse_cookie_check(self, remainder, filename, lineno):
+        presence = COOKIE_PRESENCE_RE.match(remainder)
+        if presence:
+            word = re.sub(r"\s+", " ", presence.group(2).lower())
+            operator = "EXISTS" if word in ("exists", "present") else "ABSENT"
+            return {"type": "COOKIE", "name": presence.group(1), "operator": operator}
+        flag = COOKIE_FLAG_RE.match(remainder)
+        if flag:
+            return {
+                "type": "COOKIE",
+                "name": flag.group(1),
+                "attribute": flag.group(3).lower(),
+                "operator": "NOT SET" if flag.group(2) else "SET",
+            }
+        samesite = COOKIE_SAMESITE_RE.match(remainder)
+        if samesite:
+            return {
+                "type": "COOKIE",
+                "name": samesite.group(1),
+                "attribute": "samesite",
+                "operator": samesite.group(2) or "==",
+                "value": _strip_quotes(samesite.group(3)),
+            }
+        attr = COOKIE_ATTR_RE.match(remainder)
+        if attr:
+            name, attribute, operator, value = attr.group(1), attr.group(2).lower(), attr.group(3), attr.group(4)
+        else:
+            plain = COOKIE_VALUE_RE.match(remainder)
+            if not plain:
+                raise ParseError(
+                    "EXPECT cookie must look like: cookie <name> exists | absent | httponly | secure | "
+                    "samesite <value> | <value|path|domain|max-age|expires> == <text>",
+                    filename=filename,
+                    lineno=lineno,
+                )
+            name, attribute, operator, value = plain.group(1), "value", plain.group(2), plain.group(3)
+        operator = re.sub(r"\s+", " ", operator.strip())
+        if operator.lower() not in ("==", "!="):
+            operator = operator.upper()
+        return {
+            "type": "COOKIE",
+            "name": name,
+            "attribute": attribute,
+            "operator": operator,
+            "value": _strip_quotes(value.strip()),
+        }
 
     def _parse_expect_atomic(self, rest, filename, lineno):
         rest, because = _take_because(rest)
@@ -1169,6 +1265,8 @@ class TestParser:
                     "operator": operator.upper() if operator.upper() in ("CONTAINS", "MATCHES") else operator,
                     "value": _parse_expect_value(match.group(3).strip()),
                 })
+        elif kind == "COOKIE":
+            check.update(self._parse_cookie_check(remainder, filename, lineno))
         elif kind == "HEADER":
             unary = HEADER_UNARY_RE.match(remainder)
             match = HEADER_EXPECT_RE.match(remainder)
