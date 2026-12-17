@@ -1371,7 +1371,7 @@ def test_package_version_is_single_source():
     from snapapi.engine import SNAPAPI_VERSION, _as_har
     from snapapi.version import __version__ as source
 
-    assert __version__ == source == "0.5.0"
+    assert __version__ == source == "0.6.0"
     assert SNAPAPI_VERSION == source
     har = _as_har(
         SimpleNamespace(
