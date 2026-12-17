@@ -42,3 +42,12 @@ class JsonPathError(SnapAPIError):
 
 class XPathError(SnapAPIError):
     """Raised when an XPath-lite expression cannot be resolved."""
+
+
+class HookError(SnapAPIError):
+    """A HOOK function raised or could not set its variable."""
+
+    def __init__(self, function, error):
+        self.function = function
+        self.error = error
+        super().__init__(f"HOOK {function} failed: {error}")

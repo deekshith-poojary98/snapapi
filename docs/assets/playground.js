@@ -28,6 +28,8 @@
     ONLY: "ONLY is not available in the playground. Delete the other tests, or use the CLI.",
     CALL: "CALL is not available in the playground. Use the SnapAPI CLI with extensions/.",
     QUARANTINE: "QUARANTINE is not available in the playground. Use the SnapAPI CLI.",
+    RUN: "RUN is not available in the playground. Use SETUP with one helper, or the SnapAPI CLI.",
+    HOOK: "HOOK is not available in the playground (it runs Python from extensions/). Use the SnapAPI CLI.",
     COOKIE: "COOKIE is not available in the playground (the mock API has no cookie jar). Use the SnapAPI CLI.",
     "CLEAR-COOKIES": "CLEAR-COOKIES is not available in the playground (the mock API has no cookie jar). Use the SnapAPI CLI.",
   };
@@ -832,6 +834,9 @@
       } else if (keyword === "TEST" || keyword === "HELPER") {
         if (currentTest) tests.push(currentTest);
         if (!rest) throw new ParseError(keyword + " name is required", lineno);
+        if (keyword === "HELPER" && /\(\s*[A-Za-z_][A-Za-z0-9_]*(\s*,\s*[A-Za-z_][A-Za-z0-9_]*)*\s*\)$/.test(rest)) {
+          throw new ParseError("HELPER parameters are not available in the playground. Use the SnapAPI CLI.", lineno);
+        }
         if (testMap[rest]) throw new ParseError("Duplicate name '" + rest + "'", lineno);
         currentTest = {
           name: rest,
@@ -919,6 +924,9 @@
             exStart = peek;
             exFirst = lines[peek].trim();
           }
+        }
+        if (/^FROM\s/i.test(exFirst)) {
+          throw new ParseError("EXAMPLES: FROM is not available in the playground. Paste the rows as CSV or JSON, or use the SnapAPI CLI.", lineno);
         }
         if (exFirst.charAt(0) === "{") {
           throw new ParseError("EXAMPLES JSON must be an array of objects: wrap the rows in [ ]", lineno);
@@ -1009,6 +1017,12 @@
       var test = testMap[name];
       ["setup", "teardown"].forEach(function (field) {
         if (test[field] && !testMap[test[field]]) {
+          if (/[,(]/.test(test[field])) {
+            throw new ParseError(
+              field.toUpperCase() + " lists and helper arguments are not available in the playground. Use one helper name, or the SnapAPI CLI.",
+              test.lineno
+            );
+          }
           throw new ParseError("Unknown " + field.toUpperCase() + " test '" + test[field] + "' referenced by '" + name + "'", test.lineno);
         }
       });

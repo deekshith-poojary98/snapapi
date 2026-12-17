@@ -162,3 +162,34 @@ test("accepts COOKIE and CLEAR-COOKIES", () => {
     );
     assert.deepEqual(findings, []);
 });
+
+test("understands helper parameters, SETUP lists, RUN and HOOK", () => {
+    const text = [
+        "SUITE: S",
+        "HOOK: fixtures.reset_database()",
+        "HELPER: Fresh database",
+        "  POST: /reset",
+        "HELPER: Sign in (username, password)",
+        "  POST: /login",
+        "TEST: Create user (admin)",
+        "  GET: /x",
+        "TEST: T",
+        "HOOK: token = fixtures.make_token(${user})",
+        'SETUP: Fresh database, Sign in("a", password="b, c")',
+        "TEARDOWN: Create user (admin)",
+        "EXAMPLES: FROM GET /users/filters $.roles[*].value AS role",
+        '  RUN: Sign in("x", "y")',
+        "  GET: /users",
+        "",
+    ].join("\n");
+    assert.deepEqual(dsl.analyze(text), []);
+    assert.ok(dsl.collectTestNames(text).includes("Sign in"));
+});
+
+test("flags unknown names in SETUP lists and RUN", () => {
+    const text = 'SUITE: S\nHELPER: A\n  GET: /a\nTEST: T\nSETUP: A, Nope("x")\n  RUN: Missing()\n  RUN: A, A\n';
+    const messages = dsl.analyze(text).map((item) => item.message);
+    assert.ok(messages.includes("Unknown SETUP test 'Nope'"), messages.join("\n"));
+    assert.ok(messages.includes("Unknown RUN test 'Missing'"), messages.join("\n"));
+    assert.ok(messages.some((m) => /RUN takes one HELPER/.test(m)), messages.join("\n"));
+});

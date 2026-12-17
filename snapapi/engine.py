@@ -20,10 +20,10 @@ from requests.structures import CaseInsensitiveDict
 
 from snapapi.api_client import APIClient, opened_files
 from snapapi.cassette import cassette_key, load_cassettes, parse_vcr_match, save_cassette
-from snapapi.exceptions import CallError, JsonPathError, SnapAPIError, XPathError
+from snapapi.exceptions import CallError, HookError, JsonPathError, SnapAPIError, XPathError
 from snapapi.listeners import notify
 from snapapi.openapi import collect_parameters, load_spec, match_operation, request_body_schema, response_schema
-from snapapi.parser import walk_expect_checks
+from snapapi.parser import EXAMPLES_FROM_KEY, _helper_names, bind_call, walk_expect_checks
 from snapapi.plugins import build_registry
 from snapapi import jsonpath, xpath
 from snapapi.redact import redact_body, redact_headers, redact_saved
@@ -69,19 +69,18 @@ def _as_bool(value, default=True):
 
 
 def helper_names(suite):
-    names = set()
-    if suite.get("setup"):
-        names.add(suite["setup"])
-    if suite.get("teardown"):
-        names.add(suite["teardown"])
-    for test in suite.get("tests") or []:
-        if test.get("kind") == "helper":
-            names.add(test["name"])
-        if test.get("setup"):
-            names.add(test["setup"])
-        if test.get("teardown"):
-            names.add(test["teardown"])
-    return names
+    return _helper_names(suite)
+
+
+_UNSET = object()
+
+
+def _calls(test, field):
+    """SETUP / TEARDOWN calls of a test (older suite dicts carry one name)."""
+    calls = test.get(field + "s")
+    if calls is None and test.get(field):
+        return [{"name": test[field], "args": [], "kwargs": {}}]
+    return calls or []
 
 
 class RequestResult:
@@ -311,9 +310,10 @@ class Engine:
             self._print(self._paint(f"  env {self.env_file}", Style.DIM))
         try:
             self._apply_preps(self.suite)
+            self._run_hooks(self.suite.get("hooks"))
         except SnapAPIError as exc:
             self._print_error(str(exc), under_request=False)
-            label = "CALL" if isinstance(exc, CallError) else "SUITE"
+            label = "CALL" if isinstance(exc, CallError) else "HOOK" if isinstance(exc, HookError) else "SUITE"
             suite_result = SuiteResult(
                 name=self.suite.get("name"),
                 source=self.suite.get("source"),
@@ -488,8 +488,16 @@ class Engine:
 
     def _run_examples(self, test):
         rows = test.get("examples") or [None]
+        if test.get("examples_from"):
+            rows, error = self._fetch_example_rows(test)
+            if error:
+                self._announce(test, "test")
+                self._print_error(error, under_request=False)
+                self._print_outcome(False, 0)
+                self.failures.append((test["name"], error))
+                return [TestResult(name=test["name"], tags=test.get("tags") or [], status="failed", error=error)]
         rows = self._selected_example_rows(test, rows)
-        isolate_rows = self.isolate_variables or bool(test.get("examples"))
+        isolate_rows = self.isolate_variables or bool(test.get("examples")) or bool(test.get("examples_from"))
         results = []
         for row in rows:
             snapshot = dict(self.variables)
@@ -522,6 +530,36 @@ class Engine:
             if isolate_rows:
                 self.variables = snapshot
         return results
+
+    def _fetch_example_rows(self, test):
+        """``EXAMPLES: FROM GET /path $.items[*].id AS name``: one row per value.
+
+        The request uses the test's URL, headers and auth, and runs before the
+        test's SETUP (use SUITE-SETUP for a login it needs). Returns (rows, error).
+        """
+        spec = test["examples_from"]
+        label = f"EXAMPLES FROM {spec['method']} {spec['endpoint']} {spec['path']}"
+        if self.verbosity >= 1:
+            self._print()
+            self._print(self._paint(f"  examples from {spec['method']} {spec['endpoint']}", Style.DIM))
+        client, error = self._open_client(test, requests.cookies.RequestsCookieJar())
+        if client is None:
+            return None, f"{label} failed: {error}"
+        self.variables.pop(EXAMPLES_FROM_KEY, None)
+        try:
+            ok, error, _ = self._execute_step(client, spec["step"], test)
+            values = self.variables.pop(EXAMPLES_FROM_KEY, None)
+        finally:
+            self.variables.pop(EXAMPLES_FROM_KEY, None)
+        if not ok:
+            return None, f"{label} failed: {error}"
+        if values is None:
+            values = []
+        elif not isinstance(values, list):
+            values = [values]
+        if not values:
+            return None, f"{label} returned no values, so the test would not run"
+        return [{spec["name"]: value} for value in values], None
 
     def _selected_example_rows(self, test, rows):
         if not self.last_failed:
@@ -663,7 +701,7 @@ class Engine:
         output = child.stream.getvalue() if child.stream else ""
         return results, output
 
-    def _run_test(self, name, role="test", record=True, announce=True, display_name=None):
+    def _run_test(self, name, role="test", record=True, announce=True, display_name=None, call=None, jar=None):
         test = self.suite["test_map"][name]
         started = time.perf_counter()
         collected = []
@@ -673,35 +711,54 @@ class Engine:
             cycle = " -> ".join(self._stack + [name])
             raise SnapAPIError(f"SETUP/TEARDOWN cycle detected: {cycle}")
 
+        # One cookie jar per test: its SETUP, RUN and TEARDOWN helpers share it,
+        # so a "Sign in" helper's cookies reach the test.
+        if jar is None:
+            jar = requests.cookies.RequestsCookieJar()
+        # HELPER parameters: bound in the caller's variables, visible only inside.
+        saved_params = {}
+        try:
+            bound = {key: self._interp(value) for key, value in bind_call(call, test).items()}
+        except (ValueError, SnapAPIError) as exc:
+            bound = {}
+            error = str(exc)
+        for key, value in bound.items():
+            saved_params[key] = self.variables.get(key, _UNSET)
+            self.variables[key] = value
+
         self._stack.append(name)
         try:
-            try:
-                self._apply_preps(test)
-            except SnapAPIError as exc:
-                error = str(exc)
             if announce:
                 self._announce(test, role, display_name=display_name)
+            if error is None:
+                try:
+                    self._apply_preps(test)
+                    self._run_hooks(test.get("hooks"))
+                except SnapAPIError as exc:
+                    error = str(exc)
             if error:
                 self._print_error(error, under_request=False)
-            if error is None and test.get("setup"):
-                setup_result = self._run_test(test["setup"], role="setup")
+            for setup_call in _calls(test, "setup"):
+                if error is not None:
+                    break
+                setup_result = self._run_test(setup_call["name"], role="setup", call=setup_call, jar=jar)
                 collected.extend(setup_result.requests)
                 if setup_result.status == "failed":
-                    error = f"Setup '{test['setup']}' failed"
+                    error = f"Setup '{setup_call['name']}' failed"
                     if setup_result.error:
                         error += f": {setup_result.error}"
 
             if error is None:
-                ok, body_error, body_requests = self._run_body(test)
+                ok, body_error, body_requests = self._run_body(test, jar=jar)
                 collected.extend(body_requests)
                 if not ok:
                     error = body_error
 
-            if test.get("teardown"):
-                teardown_result = self._run_test(test["teardown"], role="teardown")
+            for teardown_call in _calls(test, "teardown"):
+                teardown_result = self._run_test(teardown_call["name"], role="teardown", call=teardown_call, jar=jar)
                 collected.extend(teardown_result.requests)
                 if teardown_result.status == "failed" and error is None:
-                    error = f"Teardown '{test['teardown']}' failed"
+                    error = f"Teardown '{teardown_call['name']}' failed"
                     if teardown_result.error:
                         error += f": {teardown_result.error}"
 
@@ -734,8 +791,14 @@ class Engine:
             )
         finally:
             self._stack.pop()
+            for key, previous in saved_params.items():
+                if previous is _UNSET:
+                    self.variables.pop(key, None)
+                else:
+                    self.variables[key] = previous
 
-    def _run_body(self, test):
+    def _open_client(self, test, jar=None):
+        """Client for one test body, on ``jar`` when given. Returns (client, error)."""
         base_url = self._interp(test.get("base_url") or self.suite.get("base_url") or "")
         follow = test.get("follow_redirects")
         if follow is None:
@@ -746,28 +809,84 @@ class Engine:
             client = self._new_client(base_url, follow_redirects=follow)
         except SnapAPIError as exc:
             self._print_error(str(exc), under_request=False)
-            return False, str(exc), []
+            return None, str(exc)
+        if jar is not None:
+            client.session.cookies = jar
         self._client = client
         try:
             self._apply_cookie_ops(test.get("cookie_ops"), client)
         except SnapAPIError as exc:
             self._print_error(str(exc), under_request=False)
-            return False, str(exc), []
+            return None, str(exc)
         self._oauth_bearer = None
         oauth = test.get("oauth2") or self.suite.get("oauth2")
         if oauth:
             try:
                 self._oauth_bearer = self._oauth_token(oauth)
             except SnapAPIError as exc:
-                return False, str(exc), []
+                return None, str(exc)
+        return client, None
+
+    def _run_body(self, test, jar=None):
+        client, error = self._open_client(test, jar)
+        if client is None:
+            return False, error, []
         requests_log = []
         for step in test.get("steps") or []:
+            if step.get("action") == "RUN":
+                ok, error, run_requests = self._run_step_helper(step, client)
+                requests_log.extend(run_requests)
+                if not ok:
+                    return False, error, requests_log
+                continue
             ok, error, recorded = self._execute_step(client, step, test)
             if recorded:
                 requests_log.append(recorded)
             if not ok:
                 return False, error, requests_log
         return True, None, requests_log
+
+    def _run_step_helper(self, step, client):
+        """``RUN: Helper(args)``: run a HELPER inline, on this test's cookie jar."""
+        call = step["run"]
+        outer_client, outer_bearer = self._client, self._oauth_bearer
+        try:
+            result = self._run_test(call["name"], role="run", call=call, jar=client.session.cookies)
+        finally:
+            self._client, self._oauth_bearer = outer_client, outer_bearer
+        if result.status == "failed":
+            error = f"RUN '{call['name']}' failed"
+            if result.error:
+                error += f": {result.error}"
+            return False, error, result.requests
+        return True, None, result.requests
+
+    def _run_hooks(self, hooks):
+        """HOOK: Python setup functions (may have side effects, may return None)."""
+        import inspect
+
+        for hook in hooks or []:
+            func = hook["func"]
+            if self.verbosity >= 1:
+                indent = self._spaces(1) if self._stack else "  "
+                self._print(self._paint(f"{indent}hook {func}", Style.DIM))
+            fn = self._resolve_extension(func)
+            args = [self._interp(arg) for arg in hook.get("args") or []]
+            if inspect.iscoroutinefunction(fn):
+                raise HookError(func, "async functions are not supported")
+            try:
+                result = fn(*args)
+            except SnapAPIError as exc:
+                raise HookError(func, str(exc)) from None
+            except Exception as exc:
+                raise HookError(func, str(exc).strip() or type(exc).__name__) from None
+            if hook.get("name"):
+                if result is None:
+                    raise HookError(func, f"returned None, so ${{{hook['name']}}} can't be set")
+                self.variables[hook["name"]] = result
+            elif isinstance(result, dict):
+                for key, value in result.items():
+                    self.variables[str(key)] = value
 
     def _execute_step(self, client, step, test):
         method = step["action"]
@@ -1406,7 +1525,7 @@ class Engine:
         indent = self._spaces(1)
         for save, value in pending:
             self.variables[save["name"]] = value
-            if self.verbosity >= 1:
+            if self.verbosity >= 1 and save["name"] != EXAMPLES_FROM_KEY:
                 shown = redact_saved(save["name"], value)
                 self._print(self._paint(f"{indent}saved {save['name']}={shown}", Style.DIM))
 
@@ -1837,17 +1956,25 @@ class Engine:
         return seen
 
     def _setup_saves(self, test):
+        """Names SAVEd by a test's SETUP helpers and RUN helpers, recursively."""
         names = set()
         seen = set()
-        current = test.get("setup")
         test_map = self.suite.get("test_map") or {}
-        while current and current not in seen:
+        pending = [call["name"] for call in _calls(test, "setup")]
+        pending += [step["run"]["name"] for step in test.get("steps") or [] if step.get("action") == "RUN"]
+        while pending:
+            current = pending.pop()
+            if current in seen:
+                continue
             seen.add(current)
             helper = test_map.get(current)
             if not helper:
-                break
+                continue
             names.update(_saves_in_test(helper))
-            current = helper.get("setup")
+            pending.extend(call["name"] for call in _calls(helper, "setup"))
+            pending.extend(
+                step["run"]["name"] for step in helper.get("steps") or [] if step.get("action") == "RUN"
+            )
         return names
 
     def _skip_reason(self, test):
@@ -2439,6 +2566,9 @@ def _saves_in_test(test):
 def _vars_used_in_test(test):
     blobs = [test.get("base_url"), test.get("headers")]
     for step in test.get("steps") or []:
+        if step.get("action") == "RUN":
+            blobs.extend([step["run"].get("args"), step["run"].get("kwargs")])
+            continue
         blobs.extend(
             [
                 step.get("endpoint"),

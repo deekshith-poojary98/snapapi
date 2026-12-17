@@ -29,25 +29,44 @@ def lint_suite(suite, variables=None, strict=False, plugins=None):
     source = suite.get("source") or "<string>"
     for item in _prep_items(suite):
         env.add(item["name"])
+    for hook in suite.get("hooks") or []:
+        if hook.get("name"):
+            env.add(hook["name"])
+    # A HOOK that returns a dict can set any variable, so names can't be checked.
+    suite_open_hook = any(not hook.get("name") for hook in suite.get("hooks") or [])
 
     for test in suite.get("tests") or []:
         for item in _prep_items(test):
             env.add(item["name"])
+        # Names only this test (or HELPER) sees: parameters, EXAMPLES columns, hooks.
+        local = set(test.get("params") or [])
+        for row in test.get("examples") or []:
+            local.update(row.keys())
+        if test.get("examples_from"):
+            local.add(test["examples_from"]["name"])
+        for hook in test.get("hooks") or []:
+            if hook.get("name"):
+                local.add(hook["name"])
+        open_hook = suite_open_hook or any(not hook.get("name") for hook in test.get("hooks") or [])
         for step in test.get("steps") or []:
             for item in _prep_items(step):
                 env.add(item["name"])
             for save in step.get("saves") or []:
                 saved.add(save["name"])
-            blobs = [
-                test.get("base_url"),
-                step.get("endpoint"),
-                step.get("data"),
-                step.get("headers"),
-                step.get("query"),
-                step.get("raw_body"),
-                *[item.get("value") for item in (step.get("sets") or [])],
-                *[arg for item in _prep_items(step) for arg in item.get("args") or []],
-            ]
+            if step.get("action") == "RUN":
+                run = step.get("run") or {}
+                blobs = [run.get("args"), run.get("kwargs")]
+            else:
+                blobs = [
+                    test.get("base_url"),
+                    step.get("endpoint"),
+                    step.get("data"),
+                    step.get("headers"),
+                    step.get("query"),
+                    step.get("raw_body"),
+                    *[item.get("value") for item in (step.get("sets") or [])],
+                    *[arg for item in _prep_items(step) for arg in item.get("args") or []],
+                ]
             for blob in blobs:
                 _lint_helpers(
                     blob,
@@ -59,7 +78,9 @@ def lint_suite(suite, variables=None, strict=False, plugins=None):
                 for name in _names_in(blob):
                     if name in saved:
                         used_saves.add(name)
-                    if name in env or name in saved or _is_helper(name, blob, known_helpers):
+                    if name in env or name in local or name in saved or open_hook:
+                        continue
+                    if _is_helper(name, blob, known_helpers):
                         continue
                     issues.append(
                         {
@@ -84,7 +105,8 @@ def lint_suite(suite, variables=None, strict=False, plugins=None):
                             used_saves.add(name)
 
     for owner, filename, lineno in _all_prep_scopes(suite, source):
-        for item in _prep_items(owner):
+        hooks = [{"kind": "call", "func": hook["func"]} for hook in owner.get("hooks") or []]
+        for item in _prep_items(owner) + hooks:
             if item.get("kind") != "call":
                 continue
             func = item.get("func")

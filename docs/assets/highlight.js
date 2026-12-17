@@ -62,6 +62,8 @@
     "SET",
     "CALL",
     "COOKIE",
+    "HOOK",
+    "RUN",
     "URL",
   ];
 

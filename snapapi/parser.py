@@ -66,6 +66,8 @@ KNOWN_KEYWORDS = {
     "CALL",
     "COOKIE",
     "CLEAR-COOKIES",
+    "RUN",
+    "HOOK",
 } | set(HTTP_METHODS)
 EXPECT_RETRY_RE = re.compile(
     r"\sRETRY\s+(\d+)(?:\s+ON\s+(\S+))?(?:\s+BACKOFF\s+(\S+))?\s*$",
@@ -195,6 +197,20 @@ COOKIE_VALUE_RE = re.compile(
     r"^(\S+)\s+(==|!=|contains|not\s+contains|matches|not\s+matches|starts-with|ends-with)\s+(.+)$",
     re.IGNORECASE | re.DOTALL,
 )
+HELPER_PARAMS_RE = re.compile(
+    r"^(.*?\S)\s*\(\s*([A-Za-z_][A-Za-z0-9_]*(?:\s*,\s*[A-Za-z_][A-Za-z0-9_]*)*)?\s*,?\s*\)$"
+)
+CALL_ITEM_RE = re.compile(r"^(.*?\S)\s*\((.*)\)$", re.DOTALL)
+NAMED_ARG_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)\s*(.*)$", re.DOTALL)
+HOOK_RE = re.compile(
+    r"^(?:([A-Za-z_][A-Za-z0-9_]*)\s*=\s*)?"
+    r"([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?)\s*(?:\((.*)\))?\s*$"
+)
+EXAMPLES_FROM_RE = re.compile(
+    r"^FROM\s+(GET|POST|PUT|PATCH|DELETE|HEAD)\s+(\S+)\s+(\$.*?)(?:\s+AS\s+([A-Za-z_][A-Za-z0-9_]*))?\s*$",
+    re.IGNORECASE,
+)
+EXAMPLES_FROM_KEY = "__snapapi_examples_from__"
 BODY_VAR_RE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
 TAG_SPLIT_RE = re.compile(r"[,\s]+")
 AUTH_SCHEMES = {
@@ -310,6 +326,7 @@ def walk_expect_checks(check):
 
 
 def _helper_names(suite):
+    """Names run as procedures (HELPERs, and TESTs used by SETUP / TEARDOWN / RUN)."""
     names = set()
     if suite.get("setup"):
         names.add(suite["setup"])
@@ -318,10 +335,15 @@ def _helper_names(suite):
     for test in suite.get("tests") or []:
         if test.get("kind") == "helper":
             names.add(test["name"])
-        if test.get("setup"):
+        for field in ("setups", "teardowns"):
+            names.update(call["name"] for call in test.get(field) or [])
+        if not test.get("setups") and test.get("setup"):
             names.add(test["setup"])
-        if test.get("teardown"):
+        if not test.get("teardowns") and test.get("teardown"):
             names.add(test["teardown"])
+        for step in test.get("steps") or []:
+            if step.get("action") == "RUN":
+                names.add(step["run"]["name"])
     return names
 
 
@@ -467,6 +489,7 @@ class TestParser:
             "sets": [],
             "preps": [],
             "cookie_ops": [],
+            "hooks": [],
             "tests": [],
             "test_map": {},
             "source": filename,
@@ -543,10 +566,18 @@ class TestParser:
                     tests.append(current_test)
                 if not rest:
                     raise ParseError(f"{keyword} name is required", filename=filename, lineno=lineno)
+                params = None
+                if keyword == "HELPER":
+                    rest, params = _split_helper_params(rest, filename, lineno)
                 if rest in test_map:
                     raise ParseError(f"Duplicate name '{rest}'", filename=filename, lineno=lineno)
                 current_test = {
                     "name": rest,
+                    "params": params,
+                    "setups": [],
+                    "teardowns": [],
+                    "hooks": [],
+                    "examples_from": None,
                     "kind": "helper" if keyword == "HELPER" else "test",
                     "description": None,
                     "tags": [],
@@ -572,12 +603,39 @@ class TestParser:
             elif keyword == "TAG":
                 self._require_test(current_test, keyword, filename, lineno)
                 current_test["tags"] = [tag for tag in TAG_SPLIT_RE.split(rest) if tag]
-            elif keyword == "SETUP":
+            elif keyword in ("SETUP", "TEARDOWN"):
                 self._require_test(current_test, keyword, filename, lineno)
-                current_test["setup"] = rest
-            elif keyword == "TEARDOWN":
+                if not rest:
+                    raise ParseError(f"{keyword} requires a HELPER or TEST name", filename=filename, lineno=lineno)
+                calls = _parse_calls(rest, filename, lineno)
+                field = keyword.lower()
+                current_test[field + "s"].extend(calls)
+                current_test.setdefault(field + "_raw", []).append((rest, len(calls), lineno))
+                if current_test.get(field) is None:
+                    # First name, kept for code that reads a single SETUP / TEARDOWN.
+                    current_test[field] = calls[0]["name"]
+            elif keyword == "RUN":
                 self._require_test(current_test, keyword, filename, lineno)
-                current_test["teardown"] = rest
+                if not rest:
+                    raise ParseError("RUN requires a HELPER name, e.g. RUN: Sign in(\"alex\", \"pw\")", filename=filename, lineno=lineno)
+                calls = _parse_calls(rest, filename, lineno)
+                if len(calls) != 1:
+                    raise ParseError("RUN takes one HELPER; use one RUN line per helper", filename=filename, lineno=lineno)
+                step = self._new_step("RUN", "", lineno)
+                step["run"] = calls[0]
+                step["run_raw"] = rest
+                current_test["steps"].append(step)
+                # Lines after RUN belong to the test, not to a request.
+                current_step = None
+            elif keyword == "HOOK":
+                if current_step is not None:
+                    raise ParseError(
+                        "HOOK must come before the first request (at suite or test level)",
+                        filename=filename,
+                        lineno=lineno,
+                    )
+                hook = _parse_hook(rest, filename, lineno)
+                (current_test if current_test is not None else suite)["hooks"].append(hook)
             elif keyword == "DEPENDS":
                 self._require_primary(current_test, keyword, filename, lineno)
                 for name in self._parse_depends(rest, filename, lineno):
@@ -606,8 +664,11 @@ class TestParser:
                 current_step["data"] = payload
             elif keyword == "EXAMPLES":
                 self._require_primary(current_test, keyword, filename, lineno)
-                rows, i = self._parse_examples(rest, lines, i, filename, lineno)
-                current_test["examples"] = rows
+                if rest[:4].upper() == "FROM" and (len(rest) == 4 or rest[4].isspace()):
+                    current_test["examples_from"] = self._parse_examples_from(rest, filename, lineno)
+                else:
+                    rows, i = self._parse_examples(rest, lines, i, filename, lineno)
+                    current_test["examples"] = rows
             elif keyword == "SKIP":
                 self._require_primary(current_test, keyword, filename, lineno)
                 current_test["skip"] = rest or "skipped"
@@ -1490,6 +1551,26 @@ class TestParser:
         step["data"] = payload
         return last
 
+    def _parse_examples_from(self, rest, filename, lineno):
+        match = EXAMPLES_FROM_RE.match(rest)
+        if not match:
+            raise ParseError(
+                "EXAMPLES FROM must look like: EXAMPLES: FROM GET /path $.items[*].id [AS name]",
+                filename=filename,
+                lineno=lineno,
+            )
+        method, endpoint, path, name = match.group(1).upper(), match.group(2), match.group(3).strip(), match.group(4)
+        step = self._new_step(method, endpoint, lineno)
+        step["saves"].append({"name": EXAMPLES_FROM_KEY, "source": "json", "path": path})
+        return {
+            "step": step,
+            "method": method,
+            "endpoint": endpoint,
+            "path": path,
+            "name": name or "value",
+            "lineno": lineno,
+        }
+
     def _parse_examples(self, rest, lines, index, filename, lineno):
         suffix = Path(rest).suffix.lower() if rest and "\n" not in rest else ""
         if rest and not rest.startswith(("{", "[")) and suffix in (".csv", ".json"):
@@ -1573,16 +1654,17 @@ class TestParser:
             name = suite.get(field)
             if name and name not in test_map:
                 raise ParseError(f"Unknown {label} test '{name}'", filename=filename)
+        for field, label in (("setup", "SUITE-SETUP"), ("teardown", "SUITE-TEARDOWN")):
+            name = suite.get(field)
+            if name:
+                try:
+                    bind_call({}, test_map[name])
+                except ValueError as exc:
+                    raise ParseError(f"{label}: {exc}", filename=filename) from None
+        for test in suite["tests"]:
+            self._resolve_calls(test, test_map, filename)
         helpers = _helper_names(suite)
         for test in suite["tests"]:
-            for field in ("setup", "teardown"):
-                name = test.get(field)
-                if name and name not in test_map:
-                    raise ParseError(
-                        f"Unknown {field.upper()} test '{name}' referenced by '{test['name']}'",
-                        filename=test.get("source") or filename,
-                        lineno=test.get("lineno"),
-                    )
             for name in test.get("depends") or []:
                 if name not in test_map:
                     raise ParseError(
@@ -1604,8 +1686,55 @@ class TestParser:
                     )
         self._detect_cycles(test_map, filename)
 
+    def _resolve_calls(self, test, test_map, filename):
+        """Check SETUP / TEARDOWN / RUN targets and their arguments.
+
+        A whole line, or a list item, that is an existing name as written wins
+        over reading commas / parentheses in it as a list or arguments, so
+        names like ``Create user (admin)`` keep working.
+        """
+        where = {"filename": test.get("source") or filename}
+        for field in ("setup", "teardown"):
+            calls = test.get(field + "s") or []
+            resolved, index = [], 0
+            for raw, count, lineno in test.get(field + "_raw") or []:
+                chunk = calls[index:index + count]
+                index += count
+                if raw in test_map and (len(chunk) != 1 or chunk[0]["name"] != raw):
+                    chunk = [{"name": raw, "args": [], "kwargs": {}, "raw": raw, "lineno": lineno}]
+                resolved.extend(chunk)
+            resolved.extend(calls[index:])
+            for call in resolved:
+                self._check_call(call, test_map, f"{field.upper()}", test, where)
+            test[field + "s"] = resolved
+            test[field] = resolved[0]["name"] if resolved else None
+            test.pop(field + "_raw", None)
+        for step in test.get("steps") or []:
+            if step.get("action") == "RUN":
+                call = step["run"]
+                raw = step.pop("run_raw", call["raw"])
+                if raw in test_map and call["name"] != raw:
+                    call = step["run"] = {"name": raw, "args": [], "kwargs": {}, "raw": raw, "lineno": call["lineno"]}
+                self._check_call(call, test_map, "RUN", test, where)
+
+    def _check_call(self, call, test_map, label, test, where):
+        if call["name"] not in test_map and call.get("raw") in test_map:
+            call.update({"name": call["raw"], "args": [], "kwargs": {}})
+        target = test_map.get(call["name"])
+        lineno = call.get("lineno") or test.get("lineno")
+        if target is None:
+            raise ParseError(
+                f"Unknown {label} test '{call['name']}' referenced by '{test['name']}'",
+                lineno=lineno,
+                **where,
+            )
+        try:
+            bind_call(call, target)
+        except ValueError as exc:
+            raise ParseError(f"{label} {exc}", lineno=lineno, **where) from None
+
     def _detect_cycles(self, test_map, filename):
-        self._walk_cycles(test_map, filename, ("setup", "teardown"), "SETUP/TEARDOWN")
+        self._walk_cycles(test_map, filename, ("setups", "teardowns", "runs"), "SETUP/TEARDOWN")
         self._walk_cycles(test_map, filename, ("depends",), "DEPENDS")
 
     def _walk_cycles(self, test_map, filename, fields, label):
@@ -1615,9 +1744,12 @@ class TestParser:
         def neighbors(test):
             names = []
             for field in fields:
-                value = test.get(field)
+                if field == "runs":
+                    value = [step["run"] for step in test.get("steps") or [] if step.get("action") == "RUN"]
+                else:
+                    value = test.get(field)
                 if isinstance(value, list):
-                    names.extend(value)
+                    names.extend(item["name"] if isinstance(item, dict) else item for item in value)
                 elif value:
                     names.append(value)
             return names
@@ -1784,6 +1916,145 @@ def _parse_duration_seconds(raw, filename, lineno):
         return float(text)
     except ValueError as exc:
         raise ParseError(f"Invalid BACKOFF value {raw!r}", filename=filename, lineno=lineno) from exc
+
+
+def _split_top_level(text, separator=","):
+    """Split on ``separator`` outside quotes and brackets."""
+    parts, current, quote, depth, escape = [], [], None, 0, False
+    for char in text:
+        if quote:
+            current.append(char)
+            if escape:
+                escape = False
+            elif char == "\\":
+                escape = True
+            elif char == quote:
+                quote = None
+            continue
+        if char in ("'", '"'):
+            quote = char
+        elif char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+        elif char == separator and depth == 0:
+            parts.append("".join(current))
+            current = []
+            continue
+        current.append(char)
+    parts.append("".join(current))
+    return parts
+
+
+def _split_helper_params(text, filename, lineno):
+    """``Sign in (username, password)`` -> ("Sign in", ["username", "password"])."""
+    match = HELPER_PARAMS_RE.match(text)
+    if not match:
+        if text.endswith(")") and "(" in text:
+            raise ParseError(
+                "HELPER parameters must be names, e.g. HELPER: Sign in (username, password)",
+                filename=filename,
+                lineno=lineno,
+            )
+        return text, None
+    params = [name.strip() for name in (match.group(2) or "").split(",") if name.strip()]
+    if len(set(params)) != len(params):
+        raise ParseError("HELPER parameter names must be unique", filename=filename, lineno=lineno)
+    return match.group(1).strip(), params
+
+
+def _parse_arg_value(text, filename, lineno):
+    text = text.strip()
+    if not text:
+        raise ParseError("Empty argument in helper call", filename=filename, lineno=lineno)
+    if text[0] == '"':
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            return _strip_quotes(text)
+    if text[0] == "'":
+        return _strip_quotes(text)
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return text
+
+
+def _parse_calls(text, filename, lineno):
+    """``A, B("x", n=1)`` -> [{"name": "A", ...}, {"name": "B", "args": ["x"], "kwargs": {"n": 1}}]."""
+    calls = []
+    for item in _split_top_level(text):
+        item = item.strip()
+        if not item:
+            raise ParseError("Empty name in list of helpers", filename=filename, lineno=lineno)
+        call = {"name": item, "args": [], "kwargs": {}, "raw": item, "lineno": lineno}
+        match = CALL_ITEM_RE.match(item)
+        if match:
+            call["name"] = match.group(1).strip()
+            inner = match.group(2).strip()
+            if inner:
+                for piece in _split_top_level(inner):
+                    named = NAMED_ARG_RE.match(piece.strip())
+                    if named:
+                        if named.group(1) in call["kwargs"]:
+                            raise ParseError(
+                                f"Argument '{named.group(1)}' given twice", filename=filename, lineno=lineno
+                            )
+                        call["kwargs"][named.group(1)] = _parse_arg_value(named.group(2), filename, lineno)
+                    elif call["kwargs"]:
+                        raise ParseError(
+                            "Positional arguments must come before named ones", filename=filename, lineno=lineno
+                        )
+                    else:
+                        call["args"].append(_parse_arg_value(piece, filename, lineno))
+        calls.append(call)
+    return calls
+
+
+def _parse_hook(text, filename, lineno):
+    match = HOOK_RE.match(text or "")
+    if not match:
+        raise ParseError(
+            "HOOK must look like: HOOK: module.function(${ARG}) or HOOK: name = module.function()",
+            filename=filename,
+            lineno=lineno,
+        )
+    from snapapi.plugins import split_call_args
+
+    return {
+        "name": match.group(1),
+        "func": match.group(2),
+        "args": split_call_args(match.group(3) or ""),
+        "lineno": lineno,
+    }
+
+
+def bind_call(call, target):
+    """Map a call's arguments onto ``target``'s HELPER parameters: {param: value}.
+
+    Raises ValueError with a readable message when they don't fit.
+    """
+    params = target.get("params")
+    args = list((call or {}).get("args") or [])
+    kwargs = dict((call or {}).get("kwargs") or {})
+    label = target["name"]
+    if params is None:
+        if args or kwargs:
+            raise ValueError(f"'{label}' takes no arguments (declare them: HELPER: {label} (name, ...))")
+        return {}
+    if len(args) > len(params):
+        raise ValueError(f"'{label}' takes {len(params)} argument(s), got {len(args)}")
+    bound = dict(zip(params, args))
+    for key, value in kwargs.items():
+        if key not in params:
+            raise ValueError(f"'{label}' has no parameter '{key}' (parameters: {', '.join(params) or 'none'})")
+        if key in bound:
+            raise ValueError(f"'{label}' got '{key}' twice")
+        bound[key] = value
+    missing = [name for name in params if name not in bound]
+    if missing:
+        raise ValueError(f"'{label}' is missing argument(s): {', '.join(missing)}")
+    return bound
 
 
 def _json_example_rows(payload, filename, lineno):
