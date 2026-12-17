@@ -270,6 +270,8 @@ TEST: Users
   EXPECT: json $.data[*].id contains-only [1, 2]
   EXPECT: json $.data[*].id contains-sequence [1, 2]
   EXPECT: json $.data[*].id subset-of [1, 2, 99]
+  EXPECT: json $.data[*].id same-items [2, 1]
+  EXPECT: json $.data[*].id equals-unordered [2, 1]
   EXPECT: json $.data[*].id sorted
   EXPECT: json $ contains-keys ["page","data"]
   EXPECT: json $ not contains-keys ["password"]
@@ -278,6 +280,16 @@ TEST: Users
   EXPECT: header Content-Type contains-ignoring-case json
 `);
   assert(ops.ok, "new operators should pass\n" + ops.text);
+
+  const sameItems = await pg.runText(`
+SUITE: Same items
+URL: mock://
+TEST: Counts matter
+  GET: /api/users
+  EXPECT: json $.data[*].id same-items [1, 1]
+`);
+  assert(!sameItems.ok, "same-items must compare counts\n" + sameItems.text);
+  assert(/missing \[1\]/.test(sameItems.text) && /extra \[2\]/.test(sameItems.text), "same-items details\n" + sameItems.text);
 
   const soft = await pg.runText(`
 SUITE: Soft

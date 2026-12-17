@@ -1088,3 +1088,19 @@ TEST: A
   BODY: {"retention_days": ${days},}
 """
         )
+
+
+@pytest.mark.parametrize("word", ["same-items", "equals-unordered", "SAME-ITEMS"])
+def test_expect_same_items_parses(word):
+    suite = parse_dsl(
+        f"""
+SUITE: Demo
+TEST: A
+  GET: /x
+  EXPECT: json $.modules[*].id {word} ["overview", "history in use"]
+"""
+    )
+    check = suite["tests"][0]["steps"][0]["checks"][0]
+    assert check["path"] == "$.modules[*].id"
+    assert check["operator"] == "SAME-ITEMS"
+    assert check["value"] == ["overview", "history in use"]

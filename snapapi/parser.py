@@ -105,6 +105,10 @@ JSON_SUBSET_OF_RE = re.compile(
     r"^(.+?)\s+subset-of\s+(.+)$",
     re.DOTALL | re.IGNORECASE,
 )
+JSON_SAME_ITEMS_RE = re.compile(
+    r"^(.+?)\s+(?:same-items|equals-unordered)\s+(.+)$",
+    re.DOTALL | re.IGNORECASE,
+)
 JSON_NOT_MATCHES_RE = re.compile(
     r"^(.+?)\s+not\s+matches\s+(.+)$",
     re.DOTALL | re.IGNORECASE,
@@ -1006,6 +1010,7 @@ class TestParser:
             contains_sequence_match = _match_json_check(JSON_CONTAINS_SEQUENCE_RE, remainder)
             contains_set_match = _match_json_check(JSON_CONTAINS_SET_RE, remainder)
             subset_match = _match_json_check(JSON_SUBSET_OF_RE, remainder)
+            same_items_match = _match_json_check(JSON_SAME_ITEMS_RE, remainder)
             not_matches_match = _match_json_check(JSON_NOT_MATCHES_RE, remainder)
             not_contains_match = _match_json_check(JSON_NOT_CONTAINS_RE, remainder)
             not_in_match = _match_json_check(JSON_NOT_IN_RE, remainder)
@@ -1060,6 +1065,13 @@ class TestParser:
                     "path": subset_match.group(1).strip(),
                     "operator": "SUBSET-OF",
                     "value": _parse_expect_value(subset_match.group(2).strip()),
+                })
+            elif same_items_match:
+                check.update({
+                    "type": "JSON",
+                    "path": same_items_match.group(1).strip(),
+                    "operator": "SAME-ITEMS",
+                    "value": _parse_expect_value(same_items_match.group(2).strip()),
                 })
             elif not_matches_match:
                 check.update({

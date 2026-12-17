@@ -209,6 +209,7 @@ EXPECT: status == 200 RETRY 5 ON 5xx BACKOFF 1s</code></pre>
           <tr><td><code>json $.arr contains-all|contains-only|contains-any […]</code></td><td>Set-style array checks</td></tr>
           <tr><td><code>json $.arr contains-sequence […]</code></td><td>Ordered contiguous sublist</td></tr>
           <tr><td><code>json $.arr subset-of […]</code></td><td>Every element is in the given list</td></tr>
+          <tr><td><code>json $.arr same-items […]</code> / <code>equals-unordered</code></td><td>Same elements with the same counts, in any order</td></tr>
           <tr><td><code>json $.obj contains-keys […]</code> / <code>not contains-keys</code></td><td>Object keys present / absent</td></tr>
           <tr><td><code>json $.arr unique</code></td><td>No duplicate values</td></tr>
           <tr><td><code>json $.arr sorted</code> / <code>sorted desc</code></td><td>Ascending / descending order</td></tr>

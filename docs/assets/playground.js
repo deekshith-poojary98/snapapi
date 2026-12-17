@@ -496,6 +496,7 @@
       var containsSequenceMatch = remainder.match(/^(.+?)\s+contains-sequence\s+(.+)$/i);
       var containsSetMatch = remainder.match(/^(.+?)\s+contains(?:-|\s+)(all|only|any)\s+(.+)$/i);
       var subsetMatch = remainder.match(/^(.+?)\s+subset-of\s+(.+)$/i);
+      var sameItemsMatch = remainder.match(/^(.+?)\s+(?:same-items|equals-unordered)\s+(.+)$/i);
       var notMatchesMatch = remainder.match(/^(.+?)\s+not\s+matches\s+(.+)$/i);
       var notContainsMatch = remainder.match(/^(.+?)\s+not\s+contains\s+(.+)$/i);
       var notInMatch = remainder.match(/^(.+?)\s+not\s+in\s+(.+)$/i);
@@ -531,6 +532,11 @@
         check.path = subsetMatch[1].trim();
         check.operator = "SUBSET-OF";
         check.value = parseExpectValue(subsetMatch[2].trim());
+      } else if (sameItemsMatch) {
+        check.type = "JSON";
+        check.path = sameItemsMatch[1].trim();
+        check.operator = "SAME-ITEMS";
+        check.value = parseExpectValue(sameItemsMatch[2].trim());
       } else if (notMatchesMatch) {
         check.type = "JSON";
         check.path = notMatchesMatch[1].trim();
@@ -1294,6 +1300,25 @@
     return t;
   }
 
+  function jsonEqual(left, right) {
+    if (left === right) return true;
+    if (Array.isArray(left) && Array.isArray(right)) {
+      if (left.length !== right.length) return false;
+      for (var i = 0; i < left.length; i++) if (!jsonEqual(left[i], right[i])) return false;
+      return true;
+    }
+    if (left && right && typeof left === "object" && typeof right === "object" && !Array.isArray(left) && !Array.isArray(right)) {
+      var leftKeys = Object.keys(left);
+      if (leftKeys.length !== Object.keys(right).length) return false;
+      for (var j = 0; j < leftKeys.length; j++) {
+        var key = leftKeys[j];
+        if (!Object.prototype.hasOwnProperty.call(right, key) || !jsonEqual(left[key], right[key])) return false;
+      }
+      return true;
+    }
+    return false;
+  }
+
   function sameSet(left, right) {
     var leftItems = asList(left);
     var rightItems = asList(right);
@@ -1403,6 +1428,23 @@
       var universe = asList(expected);
       var extra = actual.filter(function (item) { return universe.indexOf(item) === -1; });
       if (extra.length) throw new Error(label + " value " + JSON.stringify(actual) + " is not a subset of " + JSON.stringify(universe) + " (extra " + JSON.stringify(extra) + ")");
+    } else if (op === "SAME-ITEMS") {
+      if (!Array.isArray(actual)) throw new Error(label + " same-items requires an array, got " + JSON.stringify(actual));
+      var sameWanted = asList(expected);
+      var leftover = actual.slice();
+      var sameMissing = [];
+      sameWanted.forEach(function (item) {
+        for (var k = 0; k < leftover.length; k++) {
+          if (jsonEqual(item, leftover[k])) { leftover.splice(k, 1); return; }
+        }
+        sameMissing.push(item);
+      });
+      if (sameMissing.length || leftover.length) {
+        var sameDetails = [];
+        if (sameMissing.length) sameDetails.push("missing " + JSON.stringify(sameMissing));
+        if (leftover.length) sameDetails.push("extra " + JSON.stringify(leftover));
+        throw new Error(label + " value " + JSON.stringify(actual) + " does not have the same items as " + JSON.stringify(sameWanted) + " (" + sameDetails.join(", ") + ")");
+      }
     } else if (op === "CONTAINS-KEYS") {
       if (!actual || typeof actual !== "object" || Array.isArray(actual)) throw new Error(label + " contains-keys requires an object, got " + JSON.stringify(actual));
       var keyWanted = asList(expected).map(String);

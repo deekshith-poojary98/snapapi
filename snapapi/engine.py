@@ -2039,6 +2039,32 @@ def _json_equal(left, right):
     return left == right
 
 
+def _json_equal(left, right):
+    """JSON equality: ``true`` is not ``1``; objects and arrays compare deeply."""
+    if isinstance(left, bool) or isinstance(right, bool):
+        return type(left) is type(right) and left == right
+    if isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(_json_equal(left[key], right[key]) for key in left)
+    if isinstance(left, (list, tuple)) and isinstance(right, (list, tuple)):
+        return len(left) == len(right) and all(_json_equal(a, b) for a, b in zip(left, right))
+    return left == right
+
+
+def _multiset_diff(wanted, actual):
+    """Items of ``wanted`` not matched in ``actual`` and items of ``actual`` left over,
+    counting duplicates. Works for unhashable items (objects)."""
+    remaining = list(actual)
+    missing = []
+    for item in wanted:
+        for index, candidate in enumerate(remaining):
+            if _json_equal(item, candidate):
+                del remaining[index]
+                break
+        else:
+            missing.append(item)
+    return missing, remaining
+
+
 def _same_set(left, right):
     left_items = list(left)
     right_items = list(right)
@@ -2141,6 +2167,20 @@ def _assert_value(actual, operator, expected, label, delta=None):
         universe = _as_list(expected)
         extra = [item for item in actual if item not in universe]
         assert not extra, f"{label} value {actual!r} is not a subset of {universe!r} (extra {extra!r})"
+    elif op == "SAME-ITEMS":
+        if not isinstance(actual, (list, tuple)):
+            raise AssertionError(f"{label} same-items requires an array, got {actual!r}")
+        wanted = _as_list(expected)
+        missing, extra = _multiset_diff(wanted, list(actual))
+        if missing or extra:
+            details = []
+            if missing:
+                details.append(f"missing {missing!r}")
+            if extra:
+                details.append(f"extra {extra!r}")
+            raise AssertionError(
+                f"{label} value {actual!r} does not have the same items as {wanted!r} ({', '.join(details)})"
+            )
     elif op == "CONTAINS-KEYS":
         if not isinstance(actual, dict):
             raise AssertionError(f"{label} contains-keys requires an object, got {actual!r}")
