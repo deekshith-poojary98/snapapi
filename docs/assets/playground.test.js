@@ -85,6 +85,32 @@ Bob,bob@example.com
   assert(result.passed === 2, "expected 2 example rows, got " + result.passed);
 }
 
+async function testJsonExamples() {
+  const src = `
+SUITE: JSON examples
+URL: mock://
+TEST: Create
+EXAMPLES: [
+  {"case": "ada", "payload": {"name": "Ada", "email": "ada@example.com"}, "expected": "Ada"},
+  {"case": "bob", "payload": {"name": "Bob"}, "expected": "Bob"}
+]
+  POST: /api/users
+  BODY: \${payload}
+  EXPECT: status == 201
+  EXPECT: json $.name == "\${expected}"
+`;
+  const result = await pg.runText(src);
+  assert(result.ok, "json examples should pass\n" + result.text);
+  assert(result.passed === 2, "expected 2 json example rows, got " + result.passed);
+  assert(/Create \[ada\]/.test(result.text) && /Create \[bob\]/.test(result.text), "row labels\n" + result.text);
+  try {
+    pg.parse('SUITE: X\nTEST: T\nEXAMPLES: {"a": 1}\n  GET: /x\n');
+    throw new Error("bare object should throw");
+  } catch (err) {
+    assert(/wrap the rows in/.test(err.message), err.message);
+  }
+}
+
 async function testUnknownKeyword() {
   try {
     pg.parse("SUITE: X\nBANANA: yes\n");
@@ -353,6 +379,7 @@ async function main() {
   await testWait();
   await testUnsupported();
   await testExamples();
+  await testJsonExamples();
   await testUnknownKeyword();
   await testSpacedKeyword();
   await testJsonPath();

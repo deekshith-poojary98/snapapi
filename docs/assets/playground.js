@@ -222,6 +222,23 @@
     return started && depth === 0 && !inString;
   }
 
+  function jsonExampleRows(payload, lineno) {
+    if (!Array.isArray(payload) || !payload.length) {
+      throw new ParseError("EXAMPLES JSON must be a non-empty array of objects", lineno);
+    }
+    payload.forEach(function (row, n) {
+      if (!row || typeof row !== "object" || Array.isArray(row) || !Object.keys(row).length) {
+        throw new ParseError("EXAMPLES JSON row " + (n + 1) + " must be a non-empty object", lineno);
+      }
+      Object.keys(row).forEach(function (key) {
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
+          throw new ParseError("EXAMPLES JSON row " + (n + 1) + ": '" + key + "' is not a valid variable name", lineno);
+        }
+      });
+    });
+    return payload;
+  }
+
   function readJson(rest, lines, index, lineno) {
     var buf = rest;
     var last = index;
@@ -873,6 +890,10 @@
           currentStep.bodyType = "raw";
           currentStep.contentType = rawParts[0];
           currentStep.rawBody = rawRest.slice(rawParts[0].length).trim();
+        } else if (/^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(rest.trim())) {
+          // Whole body from a variable (e.g. a JSON EXAMPLES column), like the CLI.
+          currentStep.bodyType = "json";
+          currentStep.data = rest.trim();
         } else {
           var body = readJson(rest, lines, i, lineno);
           currentStep.bodyType = "json";
@@ -881,26 +902,45 @@
         }
       } else if (keyword === "EXAMPLES") {
         requireTest(keyword, lineno);
-        if (rest && /\.csv$/i.test(rest) && rest.indexOf("{") === -1) {
-          throw new ParseError("EXAMPLES CSV files are not available in the playground. Paste an inline table instead.", lineno);
+        if (rest && /\.(csv|json)$/i.test(rest) && rest.indexOf("{") === -1 && rest.indexOf("[") === -1) {
+          throw new ParseError("EXAMPLES files are not available in the playground. Paste an inline table or JSON array instead.", lineno);
         }
-        var buf = rest ? [rest] : [];
-        var last = i;
-        while (last + 1 < lines.length) {
-          var nxt = lines[last + 1];
-          var ns = nxt.trim();
-          if (!ns || ns.indexOf("//") === 0) {
-            last += 1;
-            continue;
+        var exStart = i;
+        var exFirst = rest;
+        if (!rest) {
+          var peek = i + 1;
+          while (peek < lines.length && (!lines[peek].trim() || lines[peek].trim().indexOf("//") === 0)) peek += 1;
+          if (peek < lines.length && lines[peek].trim().charAt(0) === "[") {
+            exStart = peek;
+            exFirst = lines[peek].trim();
           }
-          if (LINE_KEYWORD_RE.test(ns) || HEADER_LINE_RE.test(ns)) break;
-          buf.push(ns);
-          last += 1;
         }
-        var csvText = buf.filter(Boolean).join("\n");
-        if (!csvText) throw new ParseError("EXAMPLES requires a CSV file or inline table", lineno);
-        currentTest.examples = parseCsv(csvText);
-        i = last;
+        if (exFirst.charAt(0) === "{") {
+          throw new ParseError("EXAMPLES JSON must be an array of objects: wrap the rows in [ ]", lineno);
+        }
+        if (exFirst.charAt(0) === "[") {
+          var exJson = readJson(exFirst, lines, exStart, lineno);
+          currentTest.examples = jsonExampleRows(exJson.value, lineno);
+          i = exJson.last;
+        } else {
+          var buf = rest ? [rest] : [];
+          var last = i;
+          while (last + 1 < lines.length) {
+            var nxt = lines[last + 1];
+            var ns = nxt.trim();
+            if (!ns || ns.indexOf("//") === 0) {
+              last += 1;
+              continue;
+            }
+            if (LINE_KEYWORD_RE.test(ns) || HEADER_LINE_RE.test(ns)) break;
+            buf.push(ns);
+            last += 1;
+          }
+          var csvText = buf.filter(Boolean).join("\n");
+          if (!csvText) throw new ParseError("EXAMPLES requires a CSV table or a JSON array", lineno);
+          currentTest.examples = parseCsv(csvText);
+          i = last;
+        }
       } else if (keyword === "HEADERS") {
         var hdrs = readJson(rest, lines, i, lineno);
         if (!hdrs.value || typeof hdrs.value !== "object" || Array.isArray(hdrs.value)) {
@@ -1205,11 +1245,20 @@
   function interpolate(value, variables) {
     value = expandHelpers(value);
     if (typeof value === "string") {
+      var whole = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(value);
+      if (whole) {
+        // A lone ${var} keeps its value's type (object, number, ...), like the CLI.
+        if (!Object.prototype.hasOwnProperty.call(variables, whole[1]) || variables[whole[1]] == null) {
+          throw new RunError("Undefined variable ${" + whole[1] + "}");
+        }
+        return variables[whole[1]];
+      }
       return value.replace(VAR_RE, function (all, name) {
         if (!Object.prototype.hasOwnProperty.call(variables, name) || variables[name] == null) {
           throw new RunError("Undefined variable ${" + name + "}");
         }
-        return String(variables[name]);
+        var resolved = variables[name];
+        return resolved !== null && typeof resolved === "object" ? JSON.stringify(resolved) : String(resolved);
       });
     }
     if (Array.isArray(value)) return value.map(function (item) { return interpolate(item, variables); });
@@ -1542,7 +1591,7 @@
       if (check.negated && bodyOp === "CONTAINS") bodyOp = "NOT CONTAINS";
       var text = response.text || "";
       if (bodyOp === "CONTAINS" || bodyOp === "NOT CONTAINS") {
-        var needle = interpolate(String(check.value), variables);
+        var needle = String(interpolate(String(check.value), variables));
         var present = text.indexOf(needle) !== -1;
         if (bodyOp === "NOT CONTAINS") {
           if (present) throw new Error("Response unexpectedly contains " + needle);
@@ -1554,7 +1603,7 @@
       }
     } else if (check.type === "JSON") {
       if (response.json == null) throw new Error("Response is not JSON");
-      var jpath = interpolate(check.path, variables);
+      var jpath = String(interpolate(check.path, variables));
       var jop = normOp(check.operator);
       if (jop === "ABSENT" || jop === "EXISTS") {
         var matchCount = countMatches(response.json, jpath);
@@ -1576,7 +1625,7 @@
         assertValue(got, op, want, "JSON " + jpath);
       }
     } else if (check.type === "HEADER") {
-      var hname = interpolate(check.name, variables);
+      var hname = String(interpolate(check.name, variables));
       var hop = normOp(check.operator);
       var hactual = headerGet(response.headers, hname);
       if (hop === "ABSENT" || hop === "EXISTS") {
@@ -1613,7 +1662,7 @@
       if (value == null) throw new Error("SAVE header " + save.path + " missing");
     } else {
       if (response.json == null) throw new Error("SAVE requires a JSON response");
-      value = extract(response.json, interpolate(save.path, variables));
+      value = extract(response.json, String(interpolate(save.path, variables)));
     }
     variables[save.name] = value;
     return value;
@@ -1911,7 +1960,7 @@
       var rawBody = step.rawBody != null ? interpolate(step.rawBody, variables) : null;
       var headers = Object.assign({}, test.headers || {}, step.headers || {});
       headers = interpolate(headers, variables);
-      var base = interpolate(test.baseUrl || suite.baseUrl || "", variables);
+      var base = String(interpolate(test.baseUrl || suite.baseUrl || "", variables));
       var useLive = live && !isMockUrl(base);
       var t0 = nowMs();
       var response;
@@ -1937,7 +1986,7 @@
     async function executeStep(step, test) {
       applySets(step.sets, variables);
       var method = step.action;
-      var endpoint = interpolate(step.endpoint, variables);
+      var endpoint = String(interpolate(step.endpoint, variables));
       var wait = step.wait;
       var checks = step.checks || [];
       var attempts = 1;
@@ -1994,7 +2043,7 @@
       return { ok: false, error: lastError };
     }
 
-    async function runTest(name, role, record) {
+    async function runTest(name, role, record, displayName) {
       var test = suite.testMap[name];
       if (!test) throw new RunError("Unknown test '" + name + "'");
       if (stack.indexOf(name) !== -1) throw new RunError("SETUP/TEARDOWN cycle detected: " + stack.concat([name]).join(" -> "));
@@ -2006,7 +2055,7 @@
         if (role === "test") {
           var tagPart = test.tags.length ? "  [" + test.tags.join(", ") + "]" : "";
           emit("");
-          emit(indent(0) + test.name + tagPart, "test");
+          emit(indent(0) + (displayName || test.name) + tagPart, "test");
         } else {
           emit(indent(0) + role + " " + test.name, "dim");
         }
@@ -2076,14 +2125,18 @@
       var anyPass = false;
       for (var r = 0; r < rows.length; r++) {
         var snapshot = Object.assign({}, variables);
-        if (rows[r]) Object.assign(variables, rows[r]);
-        var result = await runTest(test.name, "test", true);
         var label = test.name;
         if (rows[r]) {
-          var firstVal = Object.keys(rows[r]).map(function (k) { return rows[r][k]; }).filter(Boolean)[0] || "row";
+          // Same rule as the CLI: first non-empty scalar value of the row.
+          var firstVal = Object.keys(rows[r]).map(function (k) { return rows[r][k]; }).filter(function (v) {
+            return v !== null && v !== "" && typeof v !== "object";
+          })[0];
+          if (firstVal === undefined) firstVal = "row";
           label = test.name + " [" + firstVal + "]";
-          result.name = label;
         }
+        if (rows[r]) Object.assign(variables, rows[r]);
+        var result = await runTest(test.name, "test", true, label);
+        result.name = label;
         if (result.ok) {
           passed += 1;
           anyPass = true;

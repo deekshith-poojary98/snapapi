@@ -152,6 +152,9 @@ Options:
 | `--durations N` | Show the N slowest tests |
 | `--profile stage` | Load `environments/stage.env`, `.snapapi/stage.env`, or `stage.env` |
 | `--workers N` | Run independent tests in parallel (SAVE is isolated per test; sibling SAVE falls back to sequential) |
+| `--serve CMD` | Start the server under test (`{port}` → free port, also `$PORT` and `${BASE_URL}`) and stop it when the run ends |
+| `--wait-for PATH` | With `--serve`: wait until this path or URL answers 2xx/3xx (default: until the port accepts connections) |
+| `--wait-timeout 30s` | With `--serve`: how long to wait (default 30s) |
 | `--isolate-variables` | Reset SAVE values after each test: a test sees only env/`SET` values, its `SETUP` chain and its own SAVEs. Without it, a serial run warns when a test reads a value another test saved |
 | `--grep regex` | Filter tests by name/description |
 | `--lf` / `--last-failed` | Re-run failures from `.snapapi/last-run.json` (matches file + suite + name, including `Test [row]`) |

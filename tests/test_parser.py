@@ -1104,3 +1104,61 @@ TEST: A
     assert check["path"] == "$.modules[*].id"
     assert check["operator"] == "SAME-ITEMS"
     assert check["value"] == ["overview", "history in use"]
+
+
+def test_examples_inline_json_keeps_types():
+    suite = parse_dsl(
+        """
+SUITE: Demo
+TEST: Bad name
+EXAMPLES: [
+  {"case": "one letter", "payload": {"display_name": "J"}},
+  {"case": "not text",   "payload": {"display_name": 42}}
+]
+  POST: /x
+  BODY: ${payload}
+"""
+    )
+    test = suite["tests"][0]
+    assert test["examples"] == [
+        {"case": "one letter", "payload": {"display_name": "J"}},
+        {"case": "not text", "payload": {"display_name": 42}},
+    ]
+    assert test["steps"][0]["data"] == "${payload}"
+
+
+def test_examples_json_array_on_next_line():
+    suite = parse_dsl(
+        """
+SUITE: Demo
+TEST: Codes
+EXAMPLES:
+[{"code": 200}, {"code": 404}]
+  GET: /x
+"""
+    )
+    assert suite["tests"][0]["examples"] == [{"code": 200}, {"code": 404}]
+    assert len(suite["tests"][0]["steps"]) == 1
+
+
+def test_examples_json_file(tmp_path):
+    (tmp_path / "rows.json").write_text('[{"case": "a", "n": 1}, {"case": "b", "n": 2}]', encoding="utf-8")
+    suite_path = tmp_path / "s.sapi"
+    suite_path.write_text("SUITE: Demo\nTEST: T\nEXAMPLES: rows.json\n  GET: /x/${n}\n", encoding="utf-8")
+    suite = TestParser().parse(str(suite_path))
+    assert suite["tests"][0]["examples"] == [{"case": "a", "n": 1}, {"case": "b", "n": 2}]
+
+
+@pytest.mark.parametrize(
+    "rows, message",
+    [
+        ("[]", "non-empty array of objects"),
+        ('{"case": "a"}', "wrap the rows in"),
+        ('[{"case": "a"}, 3]', "row 2 must be a non-empty object"),
+        ('[{"bad key": 1}]', "not a valid variable name"),
+        ('[{"case": "a"},]', "Invalid JSON"),
+    ],
+)
+def test_examples_json_errors(rows, message):
+    with pytest.raises(ParseError, match=message):
+        parse_dsl(f"SUITE: Demo\nTEST: T\nEXAMPLES: {rows}\n  GET: /x\n")

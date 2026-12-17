@@ -1393,12 +1393,37 @@ class TestParser:
         return last
 
     def _parse_examples(self, rest, lines, index, filename, lineno):
-        if rest and not rest.startswith("{") and "\n" not in rest and Path(rest).suffix.lower() == ".csv":
+        suffix = Path(rest).suffix.lower() if rest and "\n" not in rest else ""
+        if rest and not rest.startswith(("{", "[")) and suffix in (".csv", ".json"):
             base = Path(filename).parent if filename != "<string>" else Path.cwd()
             path = (base / rest).resolve()
             if not path.is_file():
                 raise ParseError(f"EXAMPLES file not found: {rest}", filename=filename, lineno=lineno)
-            return _read_csv(path.read_text(encoding="utf-8")), index
+            text = path.read_text(encoding="utf-8")
+            if suffix == ".json":
+                try:
+                    payload = json.loads(text)
+                except json.JSONDecodeError as exc:
+                    raise ParseError(f"EXAMPLES file {rest}: invalid JSON: {exc.msg}", filename=filename, lineno=lineno) from exc
+                return _json_example_rows(payload, filename, lineno), index
+            return _read_csv(text), index
+        # Inline JSON: `EXAMPLES: [ ... ]`, or `[` on the line after EXAMPLES:.
+        start, first = index, rest
+        if not rest:
+            nxt = index + 1
+            while nxt < len(lines) and (not lines[nxt].strip() or lines[nxt].strip().startswith("//")):
+                nxt += 1
+            if nxt < len(lines) and lines[nxt].strip().startswith("["):
+                start, first = nxt, lines[nxt].strip()
+        if first.startswith("["):
+            payload, last = self._read_json(first, lines, start, filename, lineno)
+            return _json_example_rows(payload, filename, lineno), last
+        if first.startswith("{"):
+            raise ParseError(
+                "EXAMPLES JSON must be an array of objects: wrap the rows in [ ]",
+                filename=filename,
+                lineno=lineno,
+            )
         buf = [rest] if rest else []
         last = index
         while last + 1 < len(lines):
@@ -1413,7 +1438,11 @@ class TestParser:
             last += 1
         text = "\n".join(item for item in buf if item)
         if not text:
-            raise ParseError("EXAMPLES requires a CSV file or inline table", filename=filename, lineno=lineno)
+            raise ParseError(
+                "EXAMPLES requires a CSV or JSON file, an inline CSV table, or a JSON array",
+                filename=filename,
+                lineno=lineno,
+            )
         return _read_csv(text), last
 
     def _read_json(self, rest, lines, index, filename, lineno, allow_bare_vars=False):
@@ -1657,6 +1686,28 @@ def _parse_duration_seconds(raw, filename, lineno):
         return float(text)
     except ValueError as exc:
         raise ParseError(f"Invalid BACKOFF value {raw!r}", filename=filename, lineno=lineno) from exc
+
+
+def _json_example_rows(payload, filename, lineno):
+    """EXAMPLES written as JSON: a non-empty array of objects. Values keep
+    their JSON types, so ``BODY: ${payload}`` sends an object as an object."""
+    if not isinstance(payload, list) or not payload:
+        raise ParseError("EXAMPLES JSON must be a non-empty array of objects", filename=filename, lineno=lineno)
+    for number, row in enumerate(payload, 1):
+        if not isinstance(row, dict) or not row:
+            raise ParseError(
+                f"EXAMPLES JSON row {number} must be a non-empty object",
+                filename=filename,
+                lineno=lineno,
+            )
+        for key in row:
+            if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", key):
+                raise ParseError(
+                    f"EXAMPLES JSON row {number}: '{key}' is not a valid variable name",
+                    filename=filename,
+                    lineno=lineno,
+                )
+    return [dict(row) for row in payload]
 
 
 def _read_csv(text):

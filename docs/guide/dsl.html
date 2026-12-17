@@ -104,6 +104,15 @@ name,email
 Ada,ada@example.com
 Bob,bob@example.com
   GET: /users/${userId}</code></pre>
+      <p>Rows as JSON keep numbers and objects, with no CSV quote-doubling:</p>
+      <pre><code class="language-snaptest">TEST: Bad display name
+EXAMPLES: [
+  {"case": "one letter", "payload": {"display_name": "J"}},
+  {"case": "not text",   "payload": {"display_name": 42}}
+]
+  PATCH: /profile
+  BODY: ${payload}
+  EXPECT: status == 422</code></pre>
       <table>
         <thead><tr><th>Keyword</th><th>Meaning</th></tr></thead>
         <tbody>
@@ -111,7 +120,7 @@ Bob,bob@example.com
           <tr><td><code>TAG</code></td><td>Space- or comma-separated tags. CLI <code>--tag</code> requires all given tags to match.</td></tr>
           <tr><td><code>SETUP</code> / <code>TEARDOWN</code></td><td>Name a <code>HELPER</code> or <code>TEST</code>. Those procedures are not counted as cases. Cycles are parse errors.</td></tr>
           <tr><td><code>DEPENDS</code></td><td>Name one or more primary tests (comma-separated). SnapAPI runs those tests first (file order otherwise). If any failed, skipped, or was not selected, this test is skipped with that reason. Cannot target a <code>HELPER</code>.</td></tr>
-          <tr><td><code>EXAMPLES</code></td><td>Inline CSV (header + rows) or a <code>.csv</code> path. Each row becomes <code>Test [first-cell]</code> with those variables. Playground supports inline tables only.</td></tr>
+          <tr><td><code>EXAMPLES</code></td><td>Inline CSV (header + rows), a JSON array of objects, or a <code>.csv</code> / <code>.json</code> path. Each row becomes <code>Test [first-cell]</code> (first non-empty text or number) with those variables. JSON values keep their types, so <code>BODY: ${payload}</code> sends an object as JSON. Playground supports inline tables and arrays only.</td></tr>
           <tr><td><code>SKIP</code> / <code>ONLY</code> / <code>QUARANTINE</code></td><td>CLI filters. Not implemented in the playground (you get a clear error).</td></tr>
           <tr><td><code>SET</code></td><td>Test-scoped assignment, interpolated before steps.</td></tr>
           <tr><td><code>CALL</code></td><td>Test-scoped <code>CALL: name = function(${ARG})</code>. Not in the playground.</td></tr>

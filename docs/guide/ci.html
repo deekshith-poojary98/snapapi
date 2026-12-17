@@ -81,6 +81,20 @@ snapapi tests/fixtures/offline.snaptest --mode record-on-miss</code></pre>
       </ul>
       <p>Override identity fields with <code>--vcr-match authorization,query</code> or suite <code>OPTIONS: {"VCR-MATCH": ["query","body","accept","authorization"]}</code>. Replay restores <code>Set-Cookie</code> onto the session. Commit cassettes for offline CI; do not commit secrets — HTML reports and dumps redact sensitive fields, but review cassette JSON before you push.</p>
 
+      <h2 id="serve">Start your API with <code>--serve</code></h2>
+      <p>To test your own service, let SnapAPI start it, wait until it answers, and stop it when the run ends (on pass, failure, Ctrl-C or a cancelled job):</p>
+      <pre><code class="language-bash">snapapi suites/ \
+  --serve "uv run uvicorn app.main:app --port {port}" \
+  --wait-for /health --wait-timeout 30s \
+  --report junit:report.xml</code></pre>
+      <ul>
+        <li><code>{port}</code> becomes a free local port. The server also gets it as <code>$PORT</code>, and suites get <code>${BASE_URL}</code> (<code>http://127.0.0.1:&lt;port&gt;</code>), so write <code>URL: ${BASE_URL}</code>. An explicit <code>--variable BASE_URL=…</code> still wins.</li>
+        <li><code>--wait-for</code> takes a path on that port or a full URL, and waits for a 2xx/3xx answer. Without it, SnapAPI waits until the port accepts connections.</li>
+        <li>If the server exits or isn’t ready in time, SnapAPI exits with code 2 and prints the end of the server’s output. The full output is in <code>.snapapi/serve.log</code>.</li>
+        <li>The command runs in a shell, and its child processes are stopped with it. With <code>snapapi watch</code>, the server starts once and stays up between reruns.</li>
+      </ul>
+      <p>The served URL is on loopback, so don’t combine <code>--serve</code> with <code>--safe-url</code>.</p>
+
       <h2><code>--safe-url</code></h2>
       <p><code>--safe-url</code> blocks private and metadata hosts (loopback, RFC1918, link-local, cloud metadata). Use it in CI when <code>${URL}</code> comes from the environment. Pair it with a public API, or a mock the job starts:</p>
       <pre><code class="language-bash">snapapi mock examples/hello/mock.json --port 8765 &amp;

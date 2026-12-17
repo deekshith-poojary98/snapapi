@@ -1982,7 +1982,13 @@ def _example_row_name(name, row):
     """``Test [first-cell]`` for an EXAMPLES row (first non-empty cell), else ``Test``."""
     if not row:
         return name
-    label = next((value for value in row.values() if value), "row")
+    # JSON rows may hold objects or numbers: label with the first non-empty scalar.
+    label = next(
+        (value for value in row.values() if not isinstance(value, (dict, list)) and value not in (None, "")),
+        "row",
+    )
+    if isinstance(label, bool):
+        label = "true" if label else "false"
     return f"{name} [{label}]"
 
 
