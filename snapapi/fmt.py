@@ -18,6 +18,8 @@ SUITE_KEYWORDS = {
     "SUITE-SETUP",
     "SUITE-TEARDOWN",
     "SET",
+    "COOKIE",
+    "CLEAR-COOKIES",
     "CALL",
 }
 TEST_STARTERS = {"TEST", "HELPER"}
@@ -47,6 +49,8 @@ CHILD_KEYWORDS = {
     "WAIT",
     "SET",
     "CALL",
+    "COOKIE",
+    "CLEAR-COOKIES",
 } | set(HTTP_METHODS)
 
 

@@ -148,6 +148,16 @@
         "body": "CALL: ${1:signature} = ${2:crypto.generate_signature}(${3:\\${PAYLOAD\\}}, ${4:\\${SECRET\\}})",
         "description": "Assign a variable from an extensions/ function"
     },
+    "COOKIE": {
+        "prefix": "COOKIE",
+        "body": "COOKIE: ${1:name}=${2:value}",
+        "description": "Add or replace a cookie in the jar"
+    },
+    "CLEAR-COOKIES": {
+        "prefix": "CLEAR-COOKIES",
+        "body": "CLEAR-COOKIES:",
+        "description": "Empty the cookie jar (or list names to clear)"
+    },
     "IMPORT": {
         "prefix": "IMPORT",
         "body": "IMPORT: ${1:other.sapi}",

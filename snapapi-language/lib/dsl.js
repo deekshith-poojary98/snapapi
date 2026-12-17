@@ -38,6 +38,8 @@ const KNOWN_KEYWORDS = new Set([
     "WAIT",
     "SET",
     "CALL",
+    "COOKIE",
+    "CLEAR-COOKIES",
     ...HTTP_METHODS,
 ]);
 const JSON_VALUE_KEYWORDS = new Set(["OPTIONS", "DATA", "BODY", "HEADERS", "GRAPHQL"]);
@@ -87,6 +89,8 @@ const KEYWORD_COMPLETIONS = [
     { label: "WAIT", detail: "Poll the request until a JSONPath matches" },
     { label: "SET", detail: "Assign a variable without HTTP" },
     { label: "CALL", detail: "CALL: name = ns.function(${ARG}) from extensions/" },
+    { label: "COOKIE", detail: "Add or replace a cookie: name=value [PATH /p] [DOMAIN host]" },
+    { label: "CLEAR-COOKIES", detail: "Empty the cookie jar, or clear the named cookies" },
 ];
 
 function jsonComplete(text) {

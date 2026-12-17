@@ -1162,3 +1162,68 @@ def test_examples_json_file(tmp_path):
 def test_examples_json_errors(rows, message):
     with pytest.raises(ParseError, match=message):
         parse_dsl(f"SUITE: Demo\nTEST: T\nEXAMPLES: {rows}\n  GET: /x\n")
+
+
+def test_cookie_keywords_attach_like_headers():
+    suite = parse_dsl(
+        """
+SUITE: Demo
+COOKIE: theme=dark
+TEST: A
+COOKIE: a="1 2" PATH /auth DOMAIN api.example.com
+  GET: /x
+  CLEAR-COOKIES: a, b
+  CLEAR-COOKIES:
+"""
+    )
+    test = suite["tests"][0]
+    assert test["cookie_ops"] == [
+        {"kind": "set", "name": "theme", "value": "dark", "path": None, "domain": None},
+        {"kind": "set", "name": "a", "value": "1 2", "path": "/auth", "domain": "api.example.com"},
+    ]
+    assert test["steps"][0]["cookie_ops"] == [{"kind": "clear", "names": ["a", "b"]}, {"kind": "clear", "names": []}]
+
+
+@pytest.mark.parametrize(
+    "line, expected",
+    [
+        ("cookie sid exists", {"name": "sid", "operator": "EXISTS"}),
+        ("cookie sid not exists", {"name": "sid", "operator": "ABSENT"}),
+        ("cookie sid HttpOnly", {"name": "sid", "attribute": "httponly", "operator": "SET"}),
+        ("cookie sid not secure", {"name": "sid", "attribute": "secure", "operator": "NOT SET"}),
+        ("cookie sid samesite lax", {"name": "sid", "attribute": "samesite", "operator": "==", "value": "lax"}),
+        ("cookie sid samesite != none", {"name": "sid", "attribute": "samesite", "operator": "!=", "value": "none"}),
+        ("cookie sid path == /auth", {"name": "sid", "attribute": "path", "operator": "==", "value": "/auth"}),
+        ("cookie sid max-age != 0", {"name": "sid", "attribute": "max-age", "operator": "!=", "value": "0"}),
+        ('cookie sid == "a b"', {"name": "sid", "attribute": "value", "operator": "==", "value": "a b"}),
+        ("cookie sid matches ^s-", {"name": "sid", "attribute": "value", "operator": "MATCHES", "value": "^s-"}),
+    ],
+)
+def test_expect_cookie_forms(line, expected):
+    suite = parse_dsl(f"SUITE: Demo\nTEST: A\n  GET: /x\n  EXPECT: {line}\n")
+    check = suite["tests"][0]["steps"][0]["checks"][0]
+    assert check["type"] == "COOKIE"
+    assert {key: check[key] for key in expected} == expected
+
+
+@pytest.mark.parametrize(
+    "text, message",
+    [
+        ("  COOKIE: novalue", "COOKIE must look like"),
+        ("  CLEAR-COOKIES", "CLEAR-COOKIES needs a colon"),
+        ("  EXPECT: cookie sid", "EXPECT cookie must look like"),
+        ("  EXPECT: cookie sid flavour == x", "EXPECT cookie must look like"),
+    ],
+)
+def test_cookie_parse_errors(text, message):
+    with pytest.raises(ParseError, match=message):
+        parse_dsl(f"SUITE: Demo\nTEST: A\n  GET: /x\n{text}\n")
+
+
+def test_fmt_keeps_suite_cookie_at_top_level_and_indents_test_cookies():
+    from snapapi.fmt import format_text
+
+    text = "SUITE: C\nCOOKIE: theme=dark\nTEST: T\nCOOKIE: a=1\nGET: /x\nCLEAR-COOKIES:\nEXPECT: cookie sid httponly\n"
+    assert format_text(text) == (
+        "SUITE: C\nCOOKIE: theme=dark\nTEST: T\n  COOKIE: a=1\n  GET: /x\n  CLEAR-COOKIES:\n  EXPECT: cookie sid httponly\n"
+    )

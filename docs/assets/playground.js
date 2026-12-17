@@ -28,6 +28,8 @@
     ONLY: "ONLY is not available in the playground. Delete the other tests, or use the CLI.",
     CALL: "CALL is not available in the playground. Use the SnapAPI CLI with extensions/.",
     QUARANTINE: "QUARANTINE is not available in the playground. Use the SnapAPI CLI.",
+    COOKIE: "COOKIE is not available in the playground (the mock API has no cookie jar). Use the SnapAPI CLI.",
+    "CLEAR-COOKIES": "CLEAR-COOKIES is not available in the playground (the mock API has no cookie jar). Use the SnapAPI CLI.",
   };
   var LINE_KEYWORD_RE = /^([A-Z][A-Z0-9_-]*):(.*)$/;
   var HEADER_LINE_RE = /^HEADER\s+(\S+)\s*:\s*(.*)$/;
@@ -444,7 +446,7 @@
   function parseExpectAtomic(rest, lineno) {
     var becauseTaken = takeBecause(rest);
     rest = becauseTaken.rest;
-    var kindMatch = rest.match(/^(STATUS|CONTAINS|JSON|HEADER|BODY|SCHEMA|DURATION|OPENAPI|XPATH)(?:\s+|(?==)|$)(.*)$/i);
+    var kindMatch = rest.match(/^(STATUS|CONTAINS|JSON|HEADER|COOKIE|BODY|SCHEMA|DURATION|OPENAPI|XPATH)(?:\s+|(?==)|$)(.*)$/i);
     if (!kindMatch) {
       var kind = rest.split(/\s+/)[0];
       throw new ParseError("Unknown EXPECT check '" + String(kind).toUpperCase() + "'", lineno);
@@ -456,6 +458,9 @@
     }
     if (expectKind === "XPATH") {
       throw new ParseError("EXPECT xpath is not available in the playground. Use the SnapAPI CLI.", lineno);
+    }
+    if (expectKind === "COOKIE") {
+      throw new ParseError("EXPECT cookie is not available in the playground (the mock API has no cookie jar). Use the SnapAPI CLI.", lineno);
     }
     if (expectKind === "DURATION") {
       throw new ParseError("EXPECT duration is not available in the playground. Use the SnapAPI CLI.", lineno);

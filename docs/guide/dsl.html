@@ -143,6 +143,8 @@ EXAMPLES: [
           <tr><td><code>QUERY</code></td><td><code>page=2&amp;limit=10</code> merged onto the path query string.</td></tr>
           <tr><td><code>PARAM</code></td><td><code>PARAM: page 2</code> or <code>PARAM: page=2</code>.</td></tr>
           <tr><td><code>HEADER</code> / <code>HEADERS</code></td><td>Step headers overlay test headers overlay suite headers.</td></tr>
+          <tr><td><code>COOKIE: name=value</code> [<code>PATH /p</code>] [<code>DOMAIN host</code>]</td><td>Add or replace one cookie in the test's cookie jar, keeping the others (unlike <code>HEADER Cookie:</code>, which replaces them all for that request). Allowed at suite, test, or request level; under a request it applies before that request is sent. Not in the playground.</td></tr>
+          <tr><td><code>CLEAR-COOKIES:</code> [<code>name, …</code>]</td><td>Empty the cookie jar, or remove only the named cookies, before the request it is under, e.g. to call an endpoint signed out after signing in. Not in the playground.</td></tr>
           <tr><td><code>AUTH: bearer TOKEN</code></td><td>Sets <code>Authorization: Bearer TOKEN</code>. Also <code>token</code>, <code>basic user:pass</code>.</td></tr>
           <tr><td><code>AUTH: digest user:pass</code></td><td>HTTP Digest (CLI / requests). Not in the playground.</td></tr>
           <tr><td><code>AUTH: oauth2 …</code></td><td><code>grant=client_credentials</code>, <code>password</code>, or <code>authorization_code</code> with <code>token_url</code> and <code>client_id</code>. Tokens are cached; 401 retries once after refresh. SnapAPI does not open a browser for the code grant. With <code>pkce=true</code>, also pass <code>code_verifier</code> (the same verifier used to create the authorize <code>code_challenge</code>); the token request sends only that verifier. Not in the playground.</td></tr>
@@ -244,6 +246,28 @@ EXPECT: status == 200 RETRY 5 ON 5xx BACKOFF 1s</code></pre>
           <tr><td><code>header Name exists</code> / <code>present</code></td><td>Header present</td></tr>
         </tbody>
       </table>
+
+      <h3>Cookies</h3>
+      <pre><code class="language-snaptest">  POST: /auth/login
+  EXPECT: cookie access_token exists
+  EXPECT: cookie access_token httponly
+  EXPECT: cookie access_token secure
+  EXPECT: cookie access_token samesite lax
+  EXPECT: cookie refresh_token path == /auth
+  POST: /auth/logout
+  EXPECT: cookie access_token absent</code></pre>
+      <table>
+        <thead><tr><th>Form</th><th>Meaning</th></tr></thead>
+        <tbody>
+          <tr><td><code>cookie name exists</code> / <code>present</code></td><td>The cookie is in the jar after this response, so the next request would send it</td></tr>
+          <tr><td><code>cookie name absent</code> / <code>not exists</code></td><td>Not in the jar, e.g. after logout expired it</td></tr>
+          <tr><td><code>cookie name httponly</code> / <code>secure</code> (and <code>not …</code>)</td><td>Flag on this response's <code>Set-Cookie</code> for that cookie</td></tr>
+          <tr><td><code>cookie name samesite lax</code> (or <code>== / !=</code>)</td><td><code>SameSite</code> attribute, case-insensitive</td></tr>
+          <tr><td><code>cookie name == v</code>, <code>!=</code>, <code>contains</code>, <code>matches</code>, <code>starts-with</code>, <code>ends-with</code></td><td>Cookie value</td></tr>
+          <tr><td><code>cookie name path|domain|max-age|expires == v</code> (same operators)</td><td>That attribute of the <code>Set-Cookie</code></td></tr>
+        </tbody>
+      </table>
+      <p>Flag and attribute checks read this response's own <code>Set-Cookie</code> headers, including ones on redirects it followed, each parsed separately (commas in <code>Expires</code> are fine). If the response didn't set that cookie, the check fails and says so. Not in the playground.</p>
 
       <h3>Other checks</h3>
       <table>

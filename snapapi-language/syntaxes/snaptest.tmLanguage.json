@@ -82,7 +82,7 @@
                 },
                 {
                     "name": "keyword.other.assertion.snaptest",
-                    "match": "(?i)\\b(STATUS|CONTAINS|JSON|HEADER|BODY|SCHEMA|DURATION|RETRY|INLINE|OPENAPI|XPATH|BECAUSE|MATCHES|LENGTH|EACH|EMPTY|UNIQUE|BETWEEN)\\b"
+                    "match": "(?i)\\b(STATUS|CONTAINS|JSON|HEADER|COOKIE|HTTPONLY|SECURE|SAMESITE|BODY|SCHEMA|DURATION|RETRY|INLINE|OPENAPI|XPATH|BECAUSE|MATCHES|LENGTH|EACH|EMPTY|UNIQUE|BETWEEN)\\b"
                 },
                 {
                     "include": "#operators"
@@ -278,7 +278,7 @@
                     ]
                 },
                 {
-                    "begin": "^(\\s*)(DESC|URL|TIMEOUT|TAG|QUERY|PARAM|FILE|GRAPHQL|EXAMPLES|SKIP|ONLY|QUARANTINE|FOLLOW-REDIRECTS|WAIT|SET|CALL|DEPENDS)(:)",
+                    "begin": "^(\\s*)(DESC|URL|TIMEOUT|TAG|QUERY|PARAM|FILE|GRAPHQL|EXAMPLES|SKIP|ONLY|QUARANTINE|FOLLOW-REDIRECTS|WAIT|SET|CALL|DEPENDS|COOKIE|CLEAR-COOKIES)(:)",
                     "end": "$",
                     "beginCaptures": {
                         "2": {
