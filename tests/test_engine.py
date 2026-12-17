@@ -2063,3 +2063,26 @@ TEST: Same
     assert not result.ok
     error = result.tests[0].error
     assert "missing ['account']" in error and "extra ['overview']" in error
+
+
+def test_examples_json_rows_send_typed_values(http_server):
+    http_server.on("POST", "/profile", status=422, json={"ok": False})
+    http_server.on("GET", "/items/7", json={"ok": True})
+    result, engine, output = run_dsl(_suite(http_server, """
+TEST: Bad name
+EXAMPLES: [
+  {"case": "one letter", "payload": {"display_name": "J"}},
+  {"case": "not text",   "payload": {"display_name": 42}}
+]
+  POST: /profile
+  BODY: ${payload}
+  EXPECT: status == 422
+TEST: By id
+EXAMPLES: [{"id": 7, "on": true}]
+  GET: /items/${id}
+  EXPECT: status == 200
+"""))
+    assert result.ok, [(t.name, t.error) for t in result.tests]
+    bodies = [req["json"] for req in http_server.requests if req["method"] == "POST"]
+    assert bodies == [{"display_name": "J"}, {"display_name": 42}]
+    assert [t.name for t in result.tests] == ["Bad name [one letter]", "Bad name [not text]", "By id [7]"]

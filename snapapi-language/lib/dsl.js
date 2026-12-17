@@ -65,7 +65,7 @@ const KEYWORD_COMPLETIONS = [
     { label: "SKIP", detail: "Skip this test" },
     { label: "ONLY", detail: "Run only this test" },
     { label: "QUARANTINE", detail: "Quarantine this test" },
-    { label: "EXAMPLES", detail: "CSV rows that expand into tests" },
+    { label: "EXAMPLES", detail: "CSV or JSON rows that expand into tests" },
     { label: "REQUEST", detail: "METHOD /path (use REQUEST: OPTIONS /path for HTTP OPTIONS)" },
     { label: "GET", detail: "GET request" },
     { label: "POST", detail: "POST request" },

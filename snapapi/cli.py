@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from colorama import Fore, Style
@@ -104,6 +105,24 @@ def _add_run_args(parser, optional=False):
     parser.add_argument("-x", "--exitfirst", "--stop-on-failure", dest="stop_on_failure", action="store_true")
     parser.add_argument("--maxfail", type=int, metavar="N", help="Stop after N failures (pytest --maxfail)")
     parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument(
+        "--serve",
+        metavar="COMMAND",
+        help="Start the server under test with this shell command and stop it when the run ends. "
+        "{port} becomes a free port, also passed as $PORT and to suites as ${BASE_URL}",
+    )
+    parser.add_argument(
+        "--wait-for",
+        metavar="PATH_OR_URL",
+        help="With --serve: poll this path (on the served port) or URL until it answers 2xx/3xx. "
+        "Default: wait until {port} accepts connections",
+    )
+    parser.add_argument(
+        "--wait-timeout",
+        metavar="DURATION",
+        default=None,
+        help="With --serve: give up waiting after this long (default 30s; e.g. 500ms, 45s, 2m)",
+    )
     parser.add_argument(
         "--isolate-variables",
         action="store_true",
@@ -391,7 +410,32 @@ def _cmd_run(argv):
     parser = argparse.ArgumentParser(prog="snapapi")
     _add_run_args(parser)
     args = parser.parse_args(argv)
-    return _run_from_args(args)
+    if getattr(args, "collect_only", False):
+        return _run_from_args(args)
+    with _served(args):
+        return _run_from_args(args)
+
+
+@contextmanager
+def _served(args):
+    """Run the ``--serve`` command around the block; no-op without it."""
+    command = getattr(args, "serve", None)
+    if not command:
+        if getattr(args, "wait_for", None) or getattr(args, "wait_timeout", None):
+            raise SnapAPIError("--wait-for / --wait-timeout need --serve")
+        yield
+        return
+    from snapapi.serve import serve
+
+    announce = None
+    if _verbosity(args) >= 1:
+        announce = lambda message: print(f"  {message}")  # noqa: E731
+    with serve(command, wait_for=args.wait_for, wait_timeout=args.wait_timeout, announce=announce) as base_url:
+        args.served_base_url = base_url
+        try:
+            yield
+        finally:
+            args.served_base_url = None
 
 
 def _run_from_args(args):
@@ -402,6 +446,9 @@ def _run_from_args(args):
     from_dirs = [path for path in files if path.resolve() not in named]
     report_specs = parse_report_specs(args.report)
     extra = {}
+    if getattr(args, "served_base_url", None):
+        # Before profile / --var so an explicit BASE_URL still wins.
+        extra["BASE_URL"] = args.served_base_url
     if args.profile:
         extra.update(load_profile(args.profile))
     extra.update(_parse_cli_vars(getattr(args, "cli_vars", None)))
@@ -590,20 +637,23 @@ def _cmd_watch(argv):
         pending["changed"] = True
 
     observer = try_watchdog_observer(files, mark_changed)
-    code = _run_from_args(args)
-    interval = max(0.05, float(args.interval or 0.5))
     try:
-        while True:
-            time.sleep(interval)
-            files = collect_files(args.paths)
-            previous, changed = snapshot_mtimes(files, previous)
-            if observer is not None:
-                changed = list(changed) or (["watchdog"] if pending["changed"] else [])
-                pending["changed"] = False
-            if changed:
-                code = _run_from_args(args)
-    except KeyboardInterrupt:
-        return code
+        # With --serve, the server starts once and stays up across reruns.
+        with _served(args):
+            code = _run_from_args(args)
+            interval = max(0.05, float(args.interval or 0.5))
+            try:
+                while True:
+                    time.sleep(interval)
+                    files = collect_files(args.paths)
+                    previous, changed = snapshot_mtimes(files, previous)
+                    if observer is not None:
+                        changed = list(changed) or (["watchdog"] if pending["changed"] else [])
+                        pending["changed"] = False
+                    if changed:
+                        code = _run_from_args(args)
+            except KeyboardInterrupt:
+                return code
     finally:
         if observer is not None:
             observer.stop()
