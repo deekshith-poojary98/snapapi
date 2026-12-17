@@ -82,7 +82,60 @@ snapapi helpers.sapi</code></pre>
       <h2>Don’t use TEST for setup</h2>
       <p>If you write <code>TEST: Create User</code> and then <code>SETUP: Create User</code> on another test, SnapAPI treats Create User as a helper and drops it from the count. Old suites still do that. New ones should use <code>HELPER:</code> for setup and <code>TEST:</code> for cases you want counted.</p>
       <p><code>HELPER:</code> is a setup procedure. It is not <code>${uuid()}</code> or <a href="plugins.html"><code>CALL</code></a>.</p>
-      <p>The playground understands <code>HELPER</code> / <code>SETUP</code> too. Paste the suite with <code>URL: mock://api</code> if you want to try it there.</p>
+      <h2 id="params">Helpers with arguments</h2>
+      <p>Declare parameters after the name, then pass values in parentheses. Inside the helper they are variables; the test doesn’t see them afterwards, but anything the helper <code>SAVE</code>s it does.</p>
+      <pre><code class="language-snaptest">HELPER: Sign in (username, password)
+  POST: /auth/login
+  BODY: {"username": "${username}", "password": "${password}"}
+  EXPECT: status == 200
+  SAVE: token FROM $.token
+
+TEST: Admin sees users
+SETUP: Fresh database, Sign in("alex.rivera", "Admin1!")
+  GET: /users
+  EXPECT: status == 200</code></pre>
+      <ul>
+        <li>Quote text values (<code>"Admin, 1!"</code> keeps its comma). Numbers, <code>true</code>/<code>false</code>, arrays and objects keep their JSON type; <code>${var}</code> works too.</li>
+        <li>Named arguments go after positional ones: <code>Sign in("alex", password="Admin1!")</code>.</li>
+        <li>A missing, extra or misspelled argument is a parse error, so it fails before any request.</li>
+      </ul>
+
+      <h2 id="several">Several setups</h2>
+      <p><code>SETUP:</code> and <code>TEARDOWN:</code> take a comma-separated list, run in order. A name that already contains a comma or parentheses (<code>TEST: Create user (admin)</code>) still works as written.</p>
+
+      <h2 id="run">RUN a helper mid-test</h2>
+      <p><code>RUN:</code> runs a helper at that point in the test, between requests:</p>
+      <pre><code class="language-snaptest">TEST: Switch accounts
+  RUN: Sign in("alex.rivera", "Admin1!")
+  GET: /users
+  EXPECT: status == 200
+  RUN: Sign in("sam.lee", "Reader1!")
+  GET: /users
+  EXPECT: status == 403</code></pre>
+      <p>Lines after <code>RUN:</code> belong to the test, so start the next request before adding <code>EXPECT</code>s.</p>
+
+      <h2 id="cookies">Helpers share the test’s cookies</h2>
+      <p>A test’s <code>SETUP</code>, <code>RUN</code> and <code>TEARDOWN</code> helpers use the test’s cookie jar, so a sign-in helper that gets a session cookie signs the test in, and a sign-out teardown sends it. Each test still starts with an empty jar.</p>
+      <div class="callout warn">Before this, each helper had its own cookies. A suite that relied on a SETUP helper’s cookies <em>not</em> reaching the test may now behave differently; add <code>CLEAR-COOKIES:</code> under the test’s first request to start it signed out.</div>
+
+      <h2 id="hooks">Python setup with HOOK</h2>
+      <p>Some test data the API can’t create: a reset database, an expired token, a backdated record. A <code>HOOK</code> runs a Python function from <a href="plugins.html"><code>extensions/</code></a> for that. Unlike <code>CALL</code>, a hook may have side effects and may return nothing.</p>
+      <pre><code class="language-snaptest">HOOK: fixtures.reset_database
+
+TEST: Expired token is rejected
+HOOK: token = fixtures.expired_reset_token(${USER_ID})
+  POST: /auth/reset-password
+  BODY: {"token": "${token}", "new_password": "NewPassword1!"}
+  EXPECT: status == 400</code></pre>
+      <ul>
+        <li>At suite level a hook runs once, before <code>SUITE-SETUP</code>. In a test or helper it runs each time that test (or each EXAMPLES row) runs, before its <code>SETUP</code>.</li>
+        <li><code>name = module.function(…)</code> stores the return value. Without a name, a returned dict sets one variable per key; anything else is ignored.</li>
+        <li>Arguments are text, with <code>${var}</code> filled in, like <code>CALL</code>.</li>
+        <li>An exception fails the test (or, at suite level, the suite) with the hook’s error message.</li>
+        <li>With <code>--workers</code>, hooks run in parallel threads, so they must be thread-safe.</li>
+      </ul>
+
+      <p>The playground understands <code>HELPER</code> / <code>SETUP</code> with one helper name. Parameters, lists, <code>RUN</code> and <code>HOOK</code> need the CLI. Paste the suite with <code>URL: mock://api</code> if you want to try the basics there.</p>
       <div class="page-nav">
         <a href="env.html" rel="prev"><span>Previous</span><strong>Env / AUTH</strong></a>
         <a href="your-api.html" rel="next"><span>Next</span><strong>Your API</strong></a>

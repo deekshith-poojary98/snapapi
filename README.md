@@ -242,14 +242,33 @@ EXPECT: HEADER Content-Type CONTAINS json
 
 ### Keywords
 
-- Suite: `SUITE`, `DESC`, `URL`, `TIMEOUT`, `FOLLOW-REDIRECTS`, `OPTIONS`, `IMPORT`, `SUITE-SETUP`, `SET`, `CALL`, `COOKIE`, `CLEAR-COOKIES`
-- Test: `TEST`, `TAG`, `SETUP`, `TEARDOWN`, `DEPENDS`, `SKIP`, `ONLY`, `QUARANTINE`, `EXAMPLES`, `SET`, `CALL`, `COOKIE`, `CLEAR-COOKIES`
+- Suite: `SUITE`, `DESC`, `URL`, `TIMEOUT`, `FOLLOW-REDIRECTS`, `OPTIONS`, `IMPORT`, `SUITE-SETUP`, `SET`, `CALL`, `HOOK`, `COOKIE`, `CLEAR-COOKIES`
+- Test: `TEST`, `TAG`, `SETUP`, `TEARDOWN`, `DEPENDS`, `SKIP`, `ONLY`, `QUARANTINE`, `EXAMPLES` (CSV, JSON, or `FROM` a response), `SET`, `CALL`, `HOOK`, `RUN`, `COOKIE`, `CLEAR-COOKIES`
 - Helper: `HELPER` (named procedure for `SUITE-SETUP` / `SETUP` / `TEARDOWN`; not a test case)
 - Request: `REQUEST`, `GET`/`POST`/`PUT`/`PATCH`/`DELETE`/`HEAD`, `BODY`/`DATA`, `FILE`, `GRAPHQL`, `HEADER`/`HEADERS`, `QUERY`, `PARAM`, `AUTH`, `EXPECT`, `SAVE`, `WAIT`, `SET`, `CALL`, `COOKIE`, `CLEAR-COOKIES`
 
 HTTP `OPTIONS` is written as `REQUEST: OPTIONS /path` so it does not collide with suite-level `OPTIONS: {...}` JSON. `HEAD: /x` is a request alias like `GET:`.
 
 `SETUP` / `TEARDOWN` name a `HELPER` or `TEST`. Prefer `HELPER:` for procedures that should not appear as cases. A `TEST` named only as setup is still treated as a helper (legacy).
+
+Helpers can take parameters, `SETUP` / `TEARDOWN` take a list, and `RUN:` calls a helper mid-test. A test's helpers share its cookie jar, so a sign-in helper's session cookie reaches the test:
+
+```
+HELPER: Sign in (username, password)
+  POST: /auth/login
+  BODY: {"username": "${username}", "password": "${password}"}
+
+TEST: Admin sees users
+SETUP: Fresh database, Sign in("alex.rivera", "Admin1!")
+  GET: /users
+  RUN: Sign in("sam.lee", password="Reader1!")
+  GET: /users
+  EXPECT: status == 403
+```
+
+`HOOK: fixtures.reset_database` runs a Python function from `extensions/` for setup the API can't do (seed a database, mint an expired token). At suite level it runs once; in a test, before each run. `HOOK: token = fixtures.expired_token()` stores the result, and a hook returning a dict sets one variable per key.
+
+`EXAMPLES: FROM GET /users/filters $.roles[*].value AS role` runs the test once per value in the response (`Test [employee]`, ...). No values fails the test.
 
 `DEPENDS: Create User` (comma-separated for several names) keeps both tests as primaries. SnapAPI reorders so named tests run first; unrelated tests keep file order. If a named test failed, skipped, or was not selected (for example `-k`), the dependent test is skipped with that reason. Cycles and unknown names are parse errors. `DEPENDS` cannot target a `HELPER`. This is not `SETUP:` — setup helpers always run first and fail the dependent test when they fail.
 

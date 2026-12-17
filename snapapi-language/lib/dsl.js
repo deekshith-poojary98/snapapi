@@ -40,6 +40,8 @@ const KNOWN_KEYWORDS = new Set([
     "CALL",
     "COOKIE",
     "CLEAR-COOKIES",
+    "RUN",
+    "HOOK",
     ...HTTP_METHODS,
 ]);
 const JSON_VALUE_KEYWORDS = new Set(["OPTIONS", "DATA", "BODY", "HEADERS", "GRAPHQL"]);
@@ -91,7 +93,75 @@ const KEYWORD_COMPLETIONS = [
     { label: "CALL", detail: "CALL: name = ns.function(${ARG}) from extensions/" },
     { label: "COOKIE", detail: "Add or replace a cookie: name=value [PATH /p] [DOMAIN host]" },
     { label: "CLEAR-COOKIES", detail: "Empty the cookie jar, or clear the named cookies" },
+    { label: "RUN", detail: "Run a HELPER here, on this test's cookies: RUN: Sign in(\"alex\", \"pw\")" },
+    { label: "HOOK", detail: "Python setup function from extensions/: HOOK: [name =] module.function(${ARG})" },
 ];
+
+const HELPER_PARAMS_RE = /^(.*?\S)\s*\(\s*([A-Za-z_][A-Za-z0-9_]*(?:\s*,\s*[A-Za-z_][A-Za-z0-9_]*)*)?\s*,?\s*\)$/;
+
+// "Sign in (username, password)" declares HELPER "Sign in".
+function helperDeclName(rest) {
+    const match = HELPER_PARAMS_RE.exec(rest);
+    return match ? match[1].trim() : rest;
+}
+
+function declaredName(keyword, rest) {
+    return keyword === "HELPER" ? helperDeclName(rest) : rest;
+}
+
+// Split on commas outside quotes and brackets.
+function splitTopLevel(text) {
+    const parts = [];
+    let current = "";
+    let quote = null;
+    let depth = 0;
+    let escape = false;
+    for (const char of text) {
+        if (quote) {
+            current += char;
+            if (escape) {
+                escape = false;
+            } else if (char === "\\") {
+                escape = true;
+            } else if (char === quote) {
+                quote = null;
+            }
+            continue;
+        }
+        if (char === '"' || char === "'") {
+            quote = char;
+        } else if ("([{".includes(char)) {
+            depth += 1;
+        } else if (")]}".includes(char)) {
+            depth -= 1;
+        } else if (char === "," && depth === 0) {
+            parts.push(current);
+            current = "";
+            continue;
+        }
+        current += char;
+    }
+    parts.push(current);
+    return parts;
+}
+
+// Names called by SETUP / TEARDOWN / RUN: "A, Sign in(\"x\")" -> ["A", "Sign in"].
+// An existing name as written (e.g. "Create user (admin)") wins over the call reading.
+function calledNames(rest, known) {
+    if (known.has(rest)) {
+        return [rest];
+    }
+    return splitTopLevel(rest)
+        .map((item) => item.trim())
+        .filter(Boolean)
+        .map((item) => {
+            if (known.has(item)) {
+                return item;
+            }
+            const call = /^(.*?\S)\s*\((.*)\)$/s.exec(item);
+            return call ? call[1].trim() : item;
+        });
+}
 
 function jsonComplete(text) {
     let inString = false;
@@ -330,7 +400,7 @@ function collectTestNames(text) {
     walkLines(text, {
         onKeyword(event) {
             if ((event.keyword === "TEST" || event.keyword === "HELPER") && event.rest) {
-                names.push(event.rest);
+                names.push(declaredName(event.keyword, event.rest));
             }
         },
     });
@@ -342,7 +412,7 @@ function collectHelperNames(text) {
     walkLines(text, {
         onKeyword(event) {
             if (event.keyword === "HELPER" && event.rest) {
-                names.add(event.rest);
+                names.add(helperDeclName(event.rest));
             }
         },
     });
@@ -376,7 +446,7 @@ function findTestNameAt(text, lineNumber) {
         }
         const parsed = splitKeyword(stripped);
         if (parsed && (parsed.keyword === "TEST" || parsed.keyword === "HELPER") && parsed.rest) {
-            return { name: parsed.rest, line: i };
+            return { name: declaredName(parsed.keyword, parsed.rest), line: i };
         }
     }
     return null;
@@ -428,26 +498,31 @@ function analyze(text, options = {}) {
                 currentKind = event.keyword === "HELPER" ? "helper" : "test";
                 if (!event.rest) {
                     push(event, `${event.keyword} name is required`);
-                } else if (seenTests.has(event.rest)) {
-                    push(event, `Duplicate name '${event.rest}'`, restIndex(event.text, event.keyword));
+                } else if (seenTests.has(declaredName(event.keyword, event.rest))) {
+                    push(event, `Duplicate name '${declaredName(event.keyword, event.rest)}'`, restIndex(event.text, event.keyword));
                 } else {
-                    seenTests.add(event.rest);
+                    seenTests.add(declaredName(event.keyword, event.rest));
                 }
             } else if (event.keyword === "SUITE") {
                 inTest = false;
                 currentKind = null;
-            } else if (
-                event.keyword === "SETUP" ||
-                event.keyword === "TEARDOWN" ||
-                event.keyword === "SUITE-SETUP" ||
-                event.keyword === "SUITE-TEARDOWN"
-            ) {
+            } else if (event.keyword === "SUITE-SETUP" || event.keyword === "SUITE-TEARDOWN") {
                 if (event.rest && !testNames.has(event.rest)) {
                     push(
                         event,
                         `Unknown ${event.keyword} test '${event.rest}'`,
                         restIndex(event.text, event.keyword),
                     );
+                }
+            } else if (event.keyword === "SETUP" || event.keyword === "TEARDOWN" || event.keyword === "RUN") {
+                const called = event.rest ? calledNames(event.rest, testNames) : [];
+                if (event.keyword === "RUN" && called.length > 1) {
+                    push(event, "RUN takes one HELPER; use one RUN line per helper", restIndex(event.text, "RUN"));
+                }
+                for (const name of called) {
+                    if (!testNames.has(name)) {
+                        push(event, `Unknown ${event.keyword} test '${name}'`, restIndex(event.text, event.keyword));
+                    }
                 }
             } else if (
                 currentKind === "helper" &&

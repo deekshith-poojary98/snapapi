@@ -158,6 +158,16 @@
         "body": "CLEAR-COOKIES:",
         "description": "Empty the cookie jar (or list names to clear)"
     },
+    "RUN": {
+        "prefix": "RUN",
+        "body": "RUN: ${1:Sign in}(${2:\"user\"}, ${3:\"password\"})",
+        "description": "Run a HELPER inline, on this test's cookies"
+    },
+    "HOOK": {
+        "prefix": "HOOK",
+        "body": "HOOK: ${1:fixtures.reset_database}()",
+        "description": "Run a Python setup function from extensions/"
+    },
     "IMPORT": {
         "prefix": "IMPORT",
         "body": "IMPORT: ${1:other.sapi}",

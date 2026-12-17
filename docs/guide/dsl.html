@@ -104,6 +104,12 @@ name,email
 Ada,ada@example.com
 Bob,bob@example.com
   GET: /users/${userId}</code></pre>
+      <p>Rows taken from a response, so the test keeps up when the API adds a value:</p>
+      <pre><code class="language-snaptest">TEST: Every role filter is accepted
+EXAMPLES: FROM GET /users/filters $.roles[*].value AS role
+  GET: /users
+  PARAM: role ${role}
+  EXPECT: status == 200</code></pre>
       <p>Rows as JSON keep numbers and objects, with no CSV quote-doubling:</p>
       <pre><code class="language-snaptest">TEST: Bad display name
 EXAMPLES: [
@@ -118,9 +124,12 @@ EXAMPLES: [
         <tbody>
           <tr><td><code>TEST</code></td><td>A case that runs and is counted. Names referenced by SETUP/TEARDOWN/DEPENDS must exist.</td></tr>
           <tr><td><code>TAG</code></td><td>Space- or comma-separated tags. CLI <code>--tag</code> requires all given tags to match.</td></tr>
-          <tr><td><code>SETUP</code> / <code>TEARDOWN</code></td><td>Name a <code>HELPER</code> or <code>TEST</code>. Those procedures are not counted as cases. Cycles are parse errors.</td></tr>
+          <tr><td><code>SETUP</code> / <code>TEARDOWN</code></td><td>One or more <code>HELPER</code> or <code>TEST</code> names, comma-separated and run in order, with arguments for helpers that take them: <code>SETUP: Fresh database, Sign in("alex", "pw")</code>. Those procedures are not counted as cases and share the test’s cookies. Cycles are parse errors. See <a href="helpers.html#params">Helpers</a>.</td></tr>
+          <tr><td><code>HELPER: Name (a, b)</code></td><td>A helper with parameters; inside it they are <code>${a}</code>, <code>${b}</code>.</td></tr>
+          <tr><td><code>RUN: Name(args)</code></td><td>Run a helper at this point in the test, between requests, on the test’s cookies.</td></tr>
+          <tr><td><code>HOOK: [name =] module.function(args)</code></td><td>Run a Python setup function from <code>extensions/</code> (suite level: once; test level: before each run). See <a href="helpers.html#hooks">HOOK</a>.</td></tr>
           <tr><td><code>DEPENDS</code></td><td>Name one or more primary tests (comma-separated). SnapAPI runs those tests first (file order otherwise). If any failed, skipped, or was not selected, this test is skipped with that reason. Cannot target a <code>HELPER</code>.</td></tr>
-          <tr><td><code>EXAMPLES</code></td><td>Inline CSV (header + rows), a JSON array of objects, or a <code>.csv</code> / <code>.json</code> path. Each row becomes <code>Test [first-cell]</code> (first non-empty text or number) with those variables. JSON values keep their types, so <code>BODY: ${payload}</code> sends an object as JSON. Playground supports inline tables and arrays only.</td></tr>
+          <tr><td><code>EXAMPLES</code></td><td>Inline CSV (header + rows), a JSON array of objects, or a <code>.csv</code> / <code>.json</code> path. Each row becomes <code>Test [first-cell]</code> (first non-empty text or number) with those variables. <code>EXAMPLES: FROM GET /path $.items[*].id AS name</code> makes one row per value the request returns (default name <code>value</code>); the request uses the test’s URL, headers and auth, runs before its <code>SETUP</code>, and a result with no values fails the test. JSON values keep their types, so <code>BODY: ${payload}</code> sends an object as JSON. Playground supports inline tables and arrays only.</td></tr>
           <tr><td><code>SKIP</code> / <code>ONLY</code> / <code>QUARANTINE</code></td><td>CLI filters. Not implemented in the playground (you get a clear error).</td></tr>
           <tr><td><code>SET</code></td><td>Test-scoped assignment, interpolated before steps.</td></tr>
           <tr><td><code>CALL</code></td><td>Test-scoped <code>CALL: name = function(${ARG})</code>. Not in the playground.</td></tr>

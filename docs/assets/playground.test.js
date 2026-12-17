@@ -126,6 +126,24 @@ async function testCookieUnsupported() {
   }
 }
 
+async function testNewHelperSyntaxUnsupported() {
+  const cases = [
+    "SUITE: X\nHELPER: A\n  GET: /a\nTEST: T\n  RUN: A\n",
+    "SUITE: X\nHOOK: fx.reset()\nTEST: T\n  GET: /x\n",
+    "SUITE: X\nHELPER: A (user)\n  GET: /a\nTEST: T\n  GET: /x\n",
+    "SUITE: X\nHELPER: A\n  GET: /a\nHELPER: B\n  GET: /b\nTEST: T\nSETUP: A, B\n  GET: /x\n",
+    "SUITE: X\nTEST: T\nEXAMPLES: FROM GET /users $.data[*].id AS id\n  GET: /x\n",
+  ];
+  for (const src of cases) {
+    try {
+      pg.parse(src);
+      throw new Error("should throw in the playground: " + src);
+    } catch (err) {
+      assert(/not available in the playground/.test(err.message), err.message);
+    }
+  }
+}
+
 async function testUnknownKeyword() {
   try {
     pg.parse("SUITE: X\nBANANA: yes\n");
@@ -396,6 +414,7 @@ async function main() {
   await testExamples();
   await testJsonExamples();
   await testCookieUnsupported();
+  await testNewHelperSyntaxUnsupported();
   await testUnknownKeyword();
   await testSpacedKeyword();
   await testJsonPath();

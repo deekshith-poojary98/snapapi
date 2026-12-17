@@ -198,7 +198,7 @@ function provideCompletionItems(document, position) {
     if (authMatch && !authMatch[1].trim()) {
         return schemeCompletions();
     }
-    const setupMatch = /^(SETUP|TEARDOWN|SUITE-SETUP|SUITE-TEARDOWN|DEPENDS):\s*(.*)$/.exec(trimmed);
+    const setupMatch = /^(SETUP|TEARDOWN|SUITE-SETUP|SUITE-TEARDOWN|DEPENDS|RUN):\s*(.*)$/.exec(trimmed);
     if (setupMatch) {
         return testNameCompletions(document, setupMatch[2]);
     }
