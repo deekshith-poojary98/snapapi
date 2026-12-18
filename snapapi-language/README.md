@@ -4,10 +4,10 @@ Editor support for [SnapAPI](https://github.com/deekshith-poojary98/snapapi) `.s
 
 ## Features
 
-- Syntax highlighting for current and legacy SnapAPI keywords
-- HTTP methods as request aliases (`GET:`, `POST:`, …)
-- `AUTH`, `QUERY`, `PARAM`, `HEADER`, `BODY`, `EXPECT`, `SAVE`
-- `${VAR}` interpolation, JSON bodies, URLs, and `//` comments
+- A lightning-bolt file icon for `.sapi` files (light and dark variants). It shows with the default Seti and Minimal icon themes; icon themes such as Material Icon Theme use their own icons.
+- Syntax highlighting for the whole DSL: every keyword, `EXPECT` check kinds and operators, `RETRY` / `BECAUSE` / `TIMEOUT` modifiers, JSONPath (quoted keys, filters, `*`), helper names, parameters and arguments, hook and `CALL` functions, saved variable names, and header, cookie and query names
+- `${VAR}` and `${helper()}` interpolation, including inside JSON strings in `BODY` / `DATA` / `GRAPHQL` / `EXAMPLES`
+- JSON bodies, URLs, durations (`500ms`), status classes (`2xx`), and `//` comments
 - Snippets for a suite skeleton, GET/POST tests, EXPECT variants, SAVE, AUTH, HEADER, and QUERY
 - Keyword completions (and test-name completions after `SETUP:` / `TEARDOWN:` / `SUITE-SETUP:` / `SUITE-TEARDOWN:` / `DEPENDS:`)
 - Lightweight diagnostics on edit/save: unknown keywords, missing request paths, unknown SETUP/TEARDOWN/SUITE-SETUP names (including cheap `IMPORT` resolution), `HEAD:` paths, and `REQUEST: OPTIONS /path` (suite `OPTIONS:` remains JSON config)
@@ -23,7 +23,7 @@ This extension is **not on the VS Code Marketplace**. There is no listing to sea
 Copy the folder from [deekshith-poojary98/snapapi](https://github.com/deekshith-poojary98/snapapi):
 
 ```bash
-cp -R snapapi-language ~/.vscode/extensions/deekshithpoojary.snapapi-language-0.1.0
+cp -R snapapi-language ~/.vscode/extensions/deekshithpoojary.snapapi-language-0.2.0
 ```
 
 Restart VS Code / Cursor. For Cursor, use `~/.cursor/extensions/` instead.
@@ -34,7 +34,7 @@ From `snapapi-language/`:
 
 ```bash
 npx @vscode/vsce package
-code --install-extension snapapi-language-0.1.0.vsix
+code --install-extension snapapi-language-0.2.0.vsix
 ```
 
 The CLI must be installed separately (`pip install pysnapapi`, or `pip install -e .` from the repo root). GUI editors often omit the venv from `PATH`.

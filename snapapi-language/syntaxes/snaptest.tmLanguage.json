@@ -1,6 +1,6 @@
 {
     "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
-    "name": "SnapTest",
+    "name": "SnapAPI",
     "scopeName": "source.snaptest",
     "uuid": "c735ff89-1fc6-4701-9e29-6de20702a66d",
     "patterns": [
@@ -11,10 +11,19 @@
             "include": "#jsonBlocks"
         },
         {
+            "include": "#examplesLine"
+        },
+        {
             "include": "#expectLine"
         },
         {
+            "include": "#waitLine"
+        },
+        {
             "include": "#saveLine"
+        },
+        {
+            "include": "#fileLine"
         },
         {
             "include": "#authLine"
@@ -29,23 +38,85 @@
             "include": "#headerLine"
         },
         {
-            "include": "#namedLines"
+            "include": "#suiteLine"
+        },
+        {
+            "include": "#testLine"
+        },
+        {
+            "include": "#helperLine"
+        },
+        {
+            "include": "#callListLines"
+        },
+        {
+            "include": "#nameListLines"
+        },
+        {
+            "include": "#hookLine"
+        },
+        {
+            "include": "#callLine"
+        },
+        {
+            "include": "#setLine"
+        },
+        {
+            "include": "#cookieLine"
+        },
+        {
+            "include": "#clearCookiesLine"
+        },
+        {
+            "include": "#tagLine"
+        },
+        {
+            "include": "#importLine"
+        },
+        {
+            "include": "#paramLine"
+        },
+        {
+            "include": "#queryLine"
+        },
+        {
+            "include": "#booleanLines"
+        },
+        {
+            "include": "#durationLines"
+        },
+        {
+            "include": "#descLine"
+        },
+        {
+            "include": "#bareKeywords"
         },
         {
             "include": "#keywordLines"
-        },
-        {
-            "include": "#values"
         }
     ],
+    "injections": {
+        "L:source.snaptest meta.embedded.block.json.snaptest string, L:source.snaptest meta.examples.snaptest string": {
+            "patterns": [
+                {
+                    "include": "#variables"
+                }
+            ]
+        }
+    },
     "repository": {
         "comments": {
             "name": "comment.line.double-slash.snaptest",
-            "match": "^\\s*//.*$"
+            "match": "^\\s*(//).*$",
+            "captures": {
+                "1": {
+                    "name": "punctuation.definition.comment.snaptest"
+                }
+            }
         },
         "jsonBlocks": {
-            "begin": "^(\\s*)(BODY|DATA|HEADERS|OPTIONS)(:)\\s*",
-            "end": "(?=^\\s*(?:[A-Z][A-Z0-9_-]*:|HEADER\\s+\\S+\\s*:|//))",
+            "begin": "^(\\s*)(BODY|DATA|HEADERS|OPTIONS|GRAPHQL)(:)\\s*",
+            "end": "(?=^\\s*(?:[A-Z][A-Z0-9_-]*:|HEADER\\s+\\S+\\s*:|//|(?:SKIP|ONLY|QUARANTINE|CLEAR-COOKIES)\\s*$))",
             "beginCaptures": {
                 "2": {
                     "name": "keyword.control.snaptest"
@@ -57,10 +128,135 @@
             "contentName": "meta.embedded.block.json.snaptest",
             "patterns": [
                 {
-                    "include": "#values"
+                    "include": "#variables"
                 },
                 {
                     "include": "source.json"
+                }
+            ]
+        },
+        "examplesLine": {
+            "name": "meta.examples.snaptest",
+            "begin": "^(\\s*)(EXAMPLES)(:)",
+            "end": "(?=^\\s*(?:[A-Z][A-Z0-9_-]*:|HEADER\\s+\\S+\\s*:|//|(?:SKIP|ONLY|QUARANTINE|CLEAR-COOKIES)\\s*$))",
+            "beginCaptures": {
+                "2": {
+                    "name": "keyword.control.snaptest"
+                },
+                "3": {
+                    "name": "punctuation.separator.key-value.snaptest"
+                }
+            },
+            "patterns": [
+                {
+                    "match": "\\G\\s*(?i:(FROM))\\s+(GET|POST|PUT|PATCH|DELETE|HEAD)\\s+(\\S+)\\s+(\\$\\S*)(?:\\s+(?i:(AS))\\s+([A-Za-z_][A-Za-z0-9_]*))?",
+                    "captures": {
+                        "1": {
+                            "name": "keyword.other.from.snaptest"
+                        },
+                        "2": {
+                            "name": "keyword.other.httpmethod.snaptest"
+                        },
+                        "3": {
+                            "name": "string.unquoted.path.snaptest",
+                            "patterns": [
+                                {
+                                    "include": "#variables"
+                                }
+                            ]
+                        },
+                        "4": {
+                            "name": "variable.other.jsonpath.snaptest"
+                        },
+                        "5": {
+                            "name": "keyword.other.as.snaptest"
+                        },
+                        "6": {
+                            "name": "variable.other.readwrite.snaptest"
+                        }
+                    }
+                },
+                {
+                    "match": "\\G\\s*(\\S+\\.(?:csv|json))\\s*$",
+                    "captures": {
+                        "1": {
+                            "name": "string.unquoted.path.snaptest"
+                        }
+                    }
+                },
+                {
+                    "begin": "(?=\\[)",
+                    "end": "(?=^\\s*(?:[A-Z][A-Z0-9_-]*:|HEADER\\s+\\S+\\s*:|//|(?:SKIP|ONLY|QUARANTINE|CLEAR-COOKIES)\\s*$))",
+                    "contentName": "meta.embedded.block.json.snaptest",
+                    "patterns": [
+                        {
+                            "include": "#variables"
+                        },
+                        {
+                            "include": "source.json"
+                        }
+                    ]
+                },
+                {
+                    "begin": "^\\s*([^\\s\\[{/].*?)\\s*$",
+                    "end": "(?=^\\s*(?:[A-Z][A-Z0-9_-]*:|HEADER\\s+\\S+\\s*:|//|(?:SKIP|ONLY|QUARANTINE|CLEAR-COOKIES)\\s*$))",
+                    "beginCaptures": {
+                        "1": {
+                            "patterns": [
+                                {
+                                    "name": "punctuation.separator.comma.snaptest",
+                                    "match": ","
+                                },
+                                {
+                                    "name": "variable.parameter.column.snaptest",
+                                    "match": "[^,]+"
+                                }
+                            ]
+                        }
+                    },
+                    "name": "meta.csv.snaptest",
+                    "patterns": [
+                        {
+                            "include": "#csvCells"
+                        }
+                    ]
+                }
+            ]
+        },
+        "csvCells": {
+            "patterns": [
+                {
+                    "name": "string.quoted.double.csv.snaptest",
+                    "begin": "\"",
+                    "end": "\"(?!\")",
+                    "patterns": [
+                        {
+                            "name": "constant.character.escape.snaptest",
+                            "match": "\"\""
+                        },
+                        {
+                            "include": "#variables"
+                        }
+                    ]
+                },
+                {
+                    "name": "punctuation.separator.comma.snaptest",
+                    "match": ","
+                },
+                {
+                    "include": "#variables"
+                },
+                {
+                    "name": "constant.numeric.snaptest",
+                    "match": "(?<=^|,)\\s*-?\\d+(?:\\.\\d+)?\\s*(?=,|$)"
+                },
+                {
+                    "name": "constant.language.snaptest",
+                    "match": "(?<=^|,)\\s*(?:true|false|null)\\s*(?=,|$)"
+                },
+                {
+                    "name": "string.unquoted.cell.snaptest",
+                    "match": "[^,\\\"$]+"
                 }
             ]
         },
@@ -77,23 +273,12 @@
             },
             "patterns": [
                 {
-                    "name": "keyword.operator.word.snaptest",
-                    "match": "(?i)\\b(contains-all|contains-only|contains-any|contains-sequence|contains-keys|subset-of|same-items|equals-unordered|starts-with|ends-with|equals-ignoring-case|contains-ignoring-case|close-to|not\\s+matches|not\\s+contains|not\\s+empty|not\\s+in|not\\s+exists|absent|exists|present|sorted|zero|positive|negative)\\b"
-                },
-                {
-                    "name": "keyword.other.assertion.snaptest",
-                    "match": "(?i)\\b(STATUS|CONTAINS|JSON|HEADER|COOKIE|HTTPONLY|SECURE|SAMESITE|BODY|SCHEMA|DURATION|RETRY|INLINE|OPENAPI|XPATH|BECAUSE|MATCHES|LENGTH|EACH|EMPTY|UNIQUE|BETWEEN)\\b"
-                },
-                {
-                    "include": "#operators"
-                },
-                {
-                    "include": "#values"
+                    "include": "#expectBody"
                 }
             ]
         },
-        "saveLine": {
-            "begin": "^(\\s*)(SAVE)(:)",
+        "waitLine": {
+            "begin": "^(\\s*)(WAIT)(:)",
             "end": "$",
             "beginCaptures": {
                 "2": {
@@ -105,9 +290,208 @@
             },
             "patterns": [
                 {
-                    "name": "keyword.operator.word.snaptest",
-                    "match": "(?i)\\bFROM\\b"
+                    "match": "(?i)\\s(TIMEOUT|BACKOFF)\\s+(\\S+)",
+                    "captures": {
+                        "1": {
+                            "name": "keyword.other.modifier.snaptest"
+                        },
+                        "2": {
+                            "patterns": [
+                                {
+                                    "include": "#durations"
+                                },
+                                {
+                                    "include": "#variables"
+                                }
+                            ]
+                        }
+                    }
                 },
+                {
+                    "include": "#expectBody"
+                }
+            ]
+        },
+        "expectBody": {
+            "patterns": [
+                {
+                    "include": "#variables"
+                },
+                {
+                    "include": "#strings"
+                },
+                {
+                    "include": "#jsonPath"
+                },
+                {
+                    "match": "(?i)\\s(RETRY)\\s+(\\d+)(?:\\s+(ON)\\s+(\\S+))?(?:\\s+(BACKOFF)\\s+(\\S+))?",
+                    "captures": {
+                        "1": {
+                            "name": "keyword.other.modifier.snaptest"
+                        },
+                        "2": {
+                            "name": "constant.numeric.snaptest"
+                        },
+                        "3": {
+                            "name": "keyword.other.modifier.snaptest"
+                        },
+                        "4": {
+                            "name": "constant.language.retry-on.snaptest"
+                        },
+                        "5": {
+                            "name": "keyword.other.modifier.snaptest"
+                        },
+                        "6": {
+                            "patterns": [
+                                {
+                                    "include": "#durations"
+                                }
+                            ]
+                        }
+                    }
+                },
+                {
+                    "name": "keyword.other.modifier.snaptest",
+                    "match": "(?i)\\b(BECAUSE|DELTA|INLINE)\\b"
+                },
+                {
+                    "name": "keyword.operator.logical.snaptest",
+                    "match": "\\b(AND|OR)\\b"
+                },
+                {
+                    "match": "(?i)\\b(header)\\s+([A-Za-z0-9][A-Za-z0-9_-]*)",
+                    "captures": {
+                        "1": {
+                            "name": "support.type.check.snaptest"
+                        },
+                        "2": {
+                            "name": "entity.other.attribute-name.header.snaptest"
+                        }
+                    }
+                },
+                {
+                    "match": "(?i)\\b(cookie)\\s+([^\\s=;]+)",
+                    "captures": {
+                        "1": {
+                            "name": "support.type.check.snaptest"
+                        },
+                        "2": {
+                            "name": "entity.other.attribute-name.cookie.snaptest"
+                        }
+                    }
+                },
+                {
+                    "name": "support.type.check.snaptest",
+                    "match": "(?i)\\b(status|json|body|schema|duration|openapi|xpath)\\b"
+                },
+                {
+                    "name": "support.constant.cookie-attribute.snaptest",
+                    "match": "(?i)\\b(httponly|secure|samesite|value|path|domain|max-age|expires)\\b"
+                },
+                {
+                    "name": "support.type.json-type.snaptest",
+                    "match": "(?i)(?<=\\btype\\s)\\s*(string|number|array|object|boolean|null)\\b"
+                },
+                {
+                    "name": "keyword.operator.word.snaptest",
+                    "match": "(?i)\\b(?:not\\s+)?(?:contains-all|contains-only|contains-any|contains-sequence|contains-keys|contains-ignoring-case|subset-of|same-items|equals-unordered|starts-with|ends-with|equals-ignoring-case|close-to|not\\s+matches|not\\s+contains|not\\s+empty|not\\s+in|not\\s+exists|not\\s+contains-keys|matches|contains|between|absent|exists|present|empty|unique|sorted(?:\\s+(?:asc|desc))?|zero|positive|negative|each|length|type|in)\\b"
+                },
+                {
+                    "include": "#operators"
+                },
+                {
+                    "include": "#statusClasses"
+                },
+                {
+                    "include": "#durations"
+                },
+                {
+                    "include": "#urls"
+                },
+                {
+                    "include": "#numbers"
+                },
+                {
+                    "include": "#constants"
+                },
+                {
+                    "name": "punctuation.definition.json.snaptest",
+                    "match": "[\\[\\]{}:,]"
+                },
+                {
+                    "name": "string.unquoted.value.snaptest",
+                    "match": "[^\\s$\\\"]+"
+                }
+            ]
+        },
+        "saveLine": {
+            "begin": "^(\\s*)(SAVE)(:)\\s*([A-Za-z_][A-Za-z0-9_]*)?\\s*(?i:(FROM)\\b)?",
+            "end": "$",
+            "beginCaptures": {
+                "2": {
+                    "name": "keyword.control.snaptest"
+                },
+                "3": {
+                    "name": "punctuation.separator.key-value.snaptest"
+                },
+                "4": {
+                    "name": "variable.other.readwrite.snaptest"
+                },
+                "5": {
+                    "name": "keyword.other.from.snaptest"
+                }
+            },
+            "patterns": [
+                {
+                    "match": "(?i)\\G\\s*(header|cookie)\\s+([^\\s$]+)",
+                    "captures": {
+                        "1": {
+                            "name": "support.type.source.snaptest"
+                        },
+                        "2": {
+                            "name": "entity.other.attribute-name.snaptest"
+                        }
+                    }
+                },
+                {
+                    "match": "(?i)\\G\\s*(json)\\b",
+                    "captures": {
+                        "1": {
+                            "name": "support.type.source.snaptest"
+                        }
+                    }
+                },
+                {
+                    "include": "#values"
+                }
+            ]
+        },
+        "fileLine": {
+            "begin": "^(\\s*)(FILE)(:)\\s*([A-Za-z_][A-Za-z0-9_]*)?\\s*(?i:(FROM)\\b)?\\s*(\\S.*)?$",
+            "end": "$",
+            "beginCaptures": {
+                "2": {
+                    "name": "keyword.control.snaptest"
+                },
+                "3": {
+                    "name": "punctuation.separator.key-value.snaptest"
+                },
+                "4": {
+                    "name": "variable.other.readwrite.snaptest"
+                },
+                "5": {
+                    "name": "keyword.other.from.snaptest"
+                },
+                "6": {
+                    "name": "string.unquoted.path.snaptest",
+                    "patterns": [
+                        {
+                            "include": "#variables"
+                        }
+                    ]
+                }
+            },
+            "patterns": [
                 {
                     "include": "#values"
                 }
@@ -126,16 +510,27 @@
             },
             "patterns": [
                 {
-                    "name": "constant.language.auth-scheme.snaptest",
-                    "match": "(?i)\\b(bearer|basic|digest|token|oauth2)\\b"
+                    "match": "(?i)\\G\\s*(bearer|basic|digest|token|oauth2|api-key|apikey)\\b",
+                    "captures": {
+                        "1": {
+                            "name": "constant.language.auth-scheme.snaptest"
+                        }
+                    }
                 },
                 {
                     "include": "#values"
+                },
+                {
+                    "include": "source.json"
+                },
+                {
+                    "name": "string.unquoted.value.snaptest",
+                    "match": "[^\\s${}\\[\\]\\\"]+"
                 }
             ]
         },
         "requestLine": {
-            "begin": "^(\\s*)(REQUEST)(:)",
+            "begin": "^(\\s*)(REQUEST)(:)\\s*(?i:(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\\b)?",
             "end": "$",
             "beginCaptures": {
                 "2": {
@@ -143,15 +538,20 @@
                 },
                 "3": {
                     "name": "punctuation.separator.key-value.snaptest"
+                },
+                "4": {
+                    "name": "keyword.other.httpmethod.snaptest"
                 }
             },
             "patterns": [
                 {
-                    "name": "keyword.other.httpmethod.snaptest",
-                    "match": "(?i)\\b(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\\b"
+                    "include": "#variables"
                 },
                 {
-                    "include": "#values"
+                    "include": "#urls"
+                },
+                {
+                    "include": "#path"
                 }
             ]
         },
@@ -168,100 +568,44 @@
             },
             "patterns": [
                 {
-                    "include": "#values"
+                    "include": "#variables"
+                },
+                {
+                    "include": "#urls"
+                },
+                {
+                    "include": "#path"
                 }
             ]
+        },
+        "path": {
+            "name": "string.unquoted.path.snaptest",
+            "match": "[^\\s${}]+"
         },
         "headerLine": {
-            "match": "^(\\s*)(HEADER)\\s+([^:]+?)\\s*(:)(.*)$",
-            "captures": {
-                "2": {
-                    "name": "keyword.control.snaptest"
-                },
-                "3": {
-                    "name": "entity.other.attribute-name.snaptest"
-                },
-                "4": {
-                    "name": "punctuation.separator.key-value.snaptest"
-                },
-                "5": {
+            "patterns": [
+                {
+                    "begin": "^(\\s*)(HEADER)\\s+([^:\\s]+)\\s*(:)",
+                    "end": "$",
+                    "beginCaptures": {
+                        "2": {
+                            "name": "keyword.control.snaptest"
+                        },
+                        "3": {
+                            "name": "entity.other.attribute-name.header.snaptest"
+                        },
+                        "4": {
+                            "name": "punctuation.separator.key-value.snaptest"
+                        }
+                    },
                     "patterns": [
                         {
-                            "include": "#values"
+                            "include": "#headerValue"
                         }
                     ]
-                }
-            }
-        },
-        "namedLines": {
-            "patterns": [
-                {
-                    "match": "^(\\s*)(SUITE)(:)\\s*(.*)$",
-                    "captures": {
-                        "2": {
-                            "name": "keyword.control.snaptest"
-                        },
-                        "3": {
-                            "name": "punctuation.separator.key-value.snaptest"
-                        },
-                        "4": {
-                            "name": "entity.name.section.snaptest"
-                        }
-                    }
                 },
                 {
-                    "match": "^(\\s*)(TEST|HELPER)(:)\\s*(.*)$",
-                    "captures": {
-                        "2": {
-                            "name": "keyword.control.snaptest"
-                        },
-                        "3": {
-                            "name": "punctuation.separator.key-value.snaptest"
-                        },
-                        "4": {
-                            "name": "entity.name.function.snaptest"
-                        }
-                    }
-                },
-                {
-                    "match": "^(\\s*)(SETUP|TEARDOWN|SUITE-SETUP|SUITE-TEARDOWN)(:)\\s*(.*)$",
-                    "captures": {
-                        "2": {
-                            "name": "keyword.control.snaptest"
-                        },
-                        "3": {
-                            "name": "punctuation.separator.key-value.snaptest"
-                        },
-                        "4": {
-                            "name": "entity.name.function.snaptest"
-                        }
-                    }
-                },
-                {
-                    "match": "^(\\s*)(IMPORT)(:)\\s*(.*)$",
-                    "captures": {
-                        "2": {
-                            "name": "keyword.control.snaptest"
-                        },
-                        "3": {
-                            "name": "punctuation.separator.key-value.snaptest"
-                        },
-                        "4": {
-                            "name": "string.unquoted.path.snaptest",
-                            "patterns": [
-                                {
-                                    "include": "#values"
-                                }
-                            ]
-                        }
-                    }
-                }
-            ]
-        },
-        "keywordLines": {
-            "patterns": [
-                {
-                    "begin": "^(\\s*)(HEADER)(:)",
+                    "begin": "^(\\s*)(HEADER)(:)\\s*([^:\\s]+)\\s*(:)",
                     "end": "$",
                     "beginCaptures": {
                         "2": {
@@ -269,24 +613,533 @@
                         },
                         "3": {
                             "name": "punctuation.separator.key-value.snaptest"
+                        },
+                        "4": {
+                            "name": "entity.other.attribute-name.header.snaptest"
+                        },
+                        "5": {
+                            "name": "punctuation.separator.key-value.snaptest"
                         }
                     },
                     "patterns": [
                         {
-                            "include": "#values"
+                            "include": "#headerValue"
                         }
                     ]
+                }
+            ]
+        },
+        "headerValue": {
+            "patterns": [
+                {
+                    "include": "#variables"
                 },
                 {
-                    "match": "^(\\s*)(SKIP|ONLY|QUARANTINE|CLEAR-COOKIES)\\s*$",
+                    "include": "#strings"
+                },
+                {
+                    "name": "string.unquoted.value.snaptest",
+                    "match": "[^\\s$]+"
+                }
+            ]
+        },
+        "queryLine": {
+            "begin": "^(\\s*)(QUERY)(:)",
+            "end": "$",
+            "beginCaptures": {
+                "2": {
+                    "name": "keyword.control.snaptest"
+                },
+                "3": {
+                    "name": "punctuation.separator.key-value.snaptest"
+                }
+            },
+            "patterns": [
+                {
+                    "match": "([^=&\\s]+)(=)",
                     "captures": {
+                        "1": {
+                            "name": "entity.other.attribute-name.param.snaptest"
+                        },
                         "2": {
-                            "name": "keyword.control.snaptest"
+                            "name": "keyword.operator.assignment.snaptest"
                         }
                     }
                 },
                 {
-                    "begin": "^(\\s*)(DESC|URL|TIMEOUT|TAG|QUERY|PARAM|FILE|GRAPHQL|EXAMPLES|SKIP|ONLY|QUARANTINE|FOLLOW-REDIRECTS|WAIT|SET|CALL|DEPENDS|COOKIE|CLEAR-COOKIES|RUN|HOOK)(:)",
+                    "name": "punctuation.separator.ampersand.snaptest",
+                    "match": "&"
+                },
+                {
+                    "include": "#variables"
+                },
+                {
+                    "name": "string.unquoted.value.snaptest",
+                    "match": "[^&\\s$]+"
+                }
+            ]
+        },
+        "suiteLine": {
+            "match": "^(\\s*)(SUITE)(:)\\s*(.*)$",
+            "captures": {
+                "2": {
+                    "name": "keyword.control.snaptest"
+                },
+                "3": {
+                    "name": "punctuation.separator.key-value.snaptest"
+                },
+                "4": {
+                    "name": "entity.name.section.snaptest"
+                }
+            }
+        },
+        "testLine": {
+            "match": "^(\\s*)(TEST)(:)\\s*(.*)$",
+            "captures": {
+                "2": {
+                    "name": "keyword.control.snaptest"
+                },
+                "3": {
+                    "name": "punctuation.separator.key-value.snaptest"
+                },
+                "4": {
+                    "name": "entity.name.function.test.snaptest"
+                }
+            }
+        },
+        "helperLine": {
+            "patterns": [
+                {
+                    "match": "^(\\s*)(HELPER)(:)\\s*(.*?\\S)\\s*(\\()(\\s*[A-Za-z_][A-Za-z0-9_]*(?:\\s*,\\s*[A-Za-z_][A-Za-z0-9_]*)*\\s*,?\\s*)(\\))\\s*$",
+                    "captures": {
+                        "2": {
+                            "name": "keyword.control.snaptest"
+                        },
+                        "3": {
+                            "name": "punctuation.separator.key-value.snaptest"
+                        },
+                        "4": {
+                            "name": "entity.name.function.helper.snaptest"
+                        },
+                        "5": {
+                            "name": "punctuation.definition.parameters.begin.snaptest"
+                        },
+                        "6": {
+                            "patterns": [
+                                {
+                                    "name": "variable.parameter.snaptest",
+                                    "match": "[A-Za-z_][A-Za-z0-9_]*"
+                                },
+                                {
+                                    "name": "punctuation.separator.comma.snaptest",
+                                    "match": ","
+                                }
+                            ]
+                        },
+                        "7": {
+                            "name": "punctuation.definition.parameters.end.snaptest"
+                        }
+                    }
+                },
+                {
+                    "match": "^(\\s*)(HELPER)(:)\\s*(.*)$",
+                    "captures": {
+                        "2": {
+                            "name": "keyword.control.snaptest"
+                        },
+                        "3": {
+                            "name": "punctuation.separator.key-value.snaptest"
+                        },
+                        "4": {
+                            "name": "entity.name.function.helper.snaptest"
+                        }
+                    }
+                }
+            ]
+        },
+        "callListLines": {
+            "begin": "^(\\s*)(SETUP|TEARDOWN|RUN)(:)",
+            "end": "$",
+            "beginCaptures": {
+                "2": {
+                    "name": "keyword.control.snaptest"
+                },
+                "3": {
+                    "name": "punctuation.separator.key-value.snaptest"
+                }
+            },
+            "patterns": [
+                {
+                    "include": "#helperCalls"
+                }
+            ]
+        },
+        "helperCalls": {
+            "patterns": [
+                {
+                    "begin": "\\(",
+                    "end": "\\)",
+                    "beginCaptures": {
+                        "0": {
+                            "name": "punctuation.definition.arguments.begin.snaptest"
+                        }
+                    },
+                    "endCaptures": {
+                        "0": {
+                            "name": "punctuation.definition.arguments.end.snaptest"
+                        }
+                    },
+                    "patterns": [
+                        {
+                            "include": "#arguments"
+                        }
+                    ]
+                },
+                {
+                    "name": "punctuation.separator.comma.snaptest",
+                    "match": ","
+                },
+                {
+                    "name": "entity.name.function.call.snaptest",
+                    "match": "[^,()\\s](?:[^,()]*[^,()\\s])?"
+                }
+            ]
+        },
+        "arguments": {
+            "patterns": [
+                {
+                    "match": "([A-Za-z_][A-Za-z0-9_]*)\\s*(=)(?!=)",
+                    "captures": {
+                        "1": {
+                            "name": "variable.parameter.snaptest"
+                        },
+                        "2": {
+                            "name": "keyword.operator.assignment.snaptest"
+                        }
+                    }
+                },
+                {
+                    "name": "punctuation.separator.comma.snaptest",
+                    "match": ","
+                },
+                {
+                    "include": "#values"
+                }
+            ]
+        },
+        "nameListLines": {
+            "begin": "^(\\s*)(SUITE-SETUP|SUITE-TEARDOWN|DEPENDS)(:)",
+            "end": "$",
+            "beginCaptures": {
+                "2": {
+                    "name": "keyword.control.snaptest"
+                },
+                "3": {
+                    "name": "punctuation.separator.key-value.snaptest"
+                }
+            },
+            "patterns": [
+                {
+                    "name": "punctuation.separator.comma.snaptest",
+                    "match": ","
+                },
+                {
+                    "name": "entity.name.function.call.snaptest",
+                    "match": "[^,\\s](?:[^,]*[^,\\s])?"
+                }
+            ]
+        },
+        "hookLine": {
+            "begin": "^(\\s*)(HOOK)(:)",
+            "end": "$",
+            "beginCaptures": {
+                "2": {
+                    "name": "keyword.control.snaptest"
+                },
+                "3": {
+                    "name": "punctuation.separator.key-value.snaptest"
+                }
+            },
+            "patterns": [
+                {
+                    "include": "#functionCall"
+                }
+            ]
+        },
+        "callLine": {
+            "begin": "^(\\s*)(CALL)(:)",
+            "end": "$",
+            "beginCaptures": {
+                "2": {
+                    "name": "keyword.control.snaptest"
+                },
+                "3": {
+                    "name": "punctuation.separator.key-value.snaptest"
+                }
+            },
+            "patterns": [
+                {
+                    "include": "#functionCall"
+                }
+            ]
+        },
+        "functionCall": {
+            "patterns": [
+                {
+                    "match": "\\G\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*(=)(?!=)",
+                    "captures": {
+                        "1": {
+                            "name": "variable.other.readwrite.snaptest"
+                        },
+                        "2": {
+                            "name": "keyword.operator.assignment.snaptest"
+                        }
+                    }
+                },
+                {
+                    "begin": "([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)\\s*(\\()",
+                    "end": "\\)",
+                    "beginCaptures": {
+                        "1": {
+                            "name": "entity.name.function.extension.snaptest"
+                        },
+                        "2": {
+                            "name": "punctuation.definition.arguments.begin.snaptest"
+                        }
+                    },
+                    "endCaptures": {
+                        "0": {
+                            "name": "punctuation.definition.arguments.end.snaptest"
+                        }
+                    },
+                    "patterns": [
+                        {
+                            "include": "#arguments"
+                        }
+                    ]
+                },
+                {
+                    "name": "entity.name.function.extension.snaptest",
+                    "match": "[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*"
+                }
+            ]
+        },
+        "setLine": {
+            "begin": "^(\\s*)(SET)(:)\\s*([A-Za-z_][A-Za-z0-9_]*)?",
+            "end": "$",
+            "beginCaptures": {
+                "2": {
+                    "name": "keyword.control.snaptest"
+                },
+                "3": {
+                    "name": "punctuation.separator.key-value.snaptest"
+                },
+                "4": {
+                    "name": "variable.other.readwrite.snaptest"
+                }
+            },
+            "patterns": [
+                {
+                    "include": "#values"
+                },
+                {
+                    "name": "string.unquoted.value.snaptest",
+                    "match": "[^\\s$]+"
+                }
+            ]
+        },
+        "cookieLine": {
+            "begin": "^(\\s*)(COOKIE)(:)\\s*([^=;\\s]+)?(=)?([^\\s$]*)",
+            "end": "$",
+            "beginCaptures": {
+                "2": {
+                    "name": "keyword.control.snaptest"
+                },
+                "3": {
+                    "name": "punctuation.separator.key-value.snaptest"
+                },
+                "4": {
+                    "name": "entity.other.attribute-name.cookie.snaptest"
+                },
+                "5": {
+                    "name": "keyword.operator.assignment.snaptest"
+                },
+                "6": {
+                    "name": "string.unquoted.value.snaptest"
+                }
+            },
+            "patterns": [
+                {
+                    "match": "(?i)\\s(PATH|DOMAIN)\\s+(\\S+)",
+                    "captures": {
+                        "1": {
+                            "name": "keyword.other.modifier.snaptest"
+                        },
+                        "2": {
+                            "name": "string.unquoted.snaptest",
+                            "patterns": [
+                                {
+                                    "include": "#variables"
+                                }
+                            ]
+                        }
+                    }
+                },
+                {
+                    "include": "#values"
+                }
+            ]
+        },
+        "clearCookiesLine": {
+            "begin": "^(\\s*)(CLEAR-COOKIES)(:)",
+            "end": "$",
+            "beginCaptures": {
+                "2": {
+                    "name": "keyword.control.snaptest"
+                },
+                "3": {
+                    "name": "punctuation.separator.key-value.snaptest"
+                }
+            },
+            "patterns": [
+                {
+                    "name": "punctuation.separator.comma.snaptest",
+                    "match": ","
+                },
+                {
+                    "name": "entity.other.attribute-name.cookie.snaptest",
+                    "match": "[^,\\s]+"
+                }
+            ]
+        },
+        "tagLine": {
+            "begin": "^(\\s*)(TAG)(:)",
+            "end": "$",
+            "beginCaptures": {
+                "2": {
+                    "name": "keyword.control.snaptest"
+                },
+                "3": {
+                    "name": "punctuation.separator.key-value.snaptest"
+                }
+            },
+            "patterns": [
+                {
+                    "name": "punctuation.separator.comma.snaptest",
+                    "match": ","
+                },
+                {
+                    "name": "entity.name.tag.snaptest",
+                    "match": "[^,\\s]+"
+                }
+            ]
+        },
+        "importLine": {
+            "begin": "^(\\s*)(IMPORT)(:)",
+            "end": "$",
+            "beginCaptures": {
+                "2": {
+                    "name": "keyword.control.snaptest"
+                },
+                "3": {
+                    "name": "punctuation.separator.key-value.snaptest"
+                }
+            },
+            "patterns": [
+                {
+                    "name": "string.unquoted.path.snaptest",
+                    "match": "\\S.*"
+                }
+            ]
+        },
+        "paramLine": {
+            "begin": "^(\\s*)(PARAM)(:)\\s*([^\\s=]+)?",
+            "end": "$",
+            "beginCaptures": {
+                "2": {
+                    "name": "keyword.control.snaptest"
+                },
+                "3": {
+                    "name": "punctuation.separator.key-value.snaptest"
+                },
+                "4": {
+                    "name": "entity.other.attribute-name.param.snaptest"
+                }
+            },
+            "patterns": [
+                {
+                    "include": "#headerValue"
+                }
+            ]
+        },
+        "booleanLines": {
+            "begin": "^(\\s*)(FOLLOW-REDIRECTS)(:)",
+            "end": "$",
+            "beginCaptures": {
+                "2": {
+                    "name": "keyword.control.snaptest"
+                },
+                "3": {
+                    "name": "punctuation.separator.key-value.snaptest"
+                }
+            },
+            "patterns": [
+                {
+                    "name": "constant.language.boolean.snaptest",
+                    "match": "(?i)\\b(true|false|yes|no|on|off|1|0)\\b"
+                }
+            ]
+        },
+        "durationLines": {
+            "begin": "^(\\s*)(TIMEOUT)(:)",
+            "end": "$",
+            "beginCaptures": {
+                "2": {
+                    "name": "keyword.control.snaptest"
+                },
+                "3": {
+                    "name": "punctuation.separator.key-value.snaptest"
+                }
+            },
+            "patterns": [
+                {
+                    "include": "#durations"
+                },
+                {
+                    "include": "#variables"
+                }
+            ]
+        },
+        "descLine": {
+            "begin": "^(\\s*)(DESC)(:)",
+            "end": "$",
+            "beginCaptures": {
+                "2": {
+                    "name": "keyword.control.snaptest"
+                },
+                "3": {
+                    "name": "punctuation.separator.key-value.snaptest"
+                }
+            },
+            "patterns": [
+                {
+                    "name": "string.unquoted.description.snaptest",
+                    "match": "\\S.*"
+                }
+            ]
+        },
+        "bareKeywords": {
+            "match": "^(\\s*)(SKIP|ONLY|QUARANTINE|CLEAR-COOKIES)\\s*$",
+            "captures": {
+                "2": {
+                    "name": "keyword.control.snaptest"
+                }
+            }
+        },
+        "keywordLines": {
+            "patterns": [
+                {
+                    "begin": "^(\\s*)(URL|SKIP|ONLY|QUARANTINE)(:)",
                     "end": "$",
                     "beginCaptures": {
                         "2": {
@@ -306,7 +1159,7 @@
         },
         "operators": {
             "name": "keyword.operator.comparison.snaptest",
-            "match": "==|!=|(?i)contains-all|contains-only|contains-any|contains-sequence|contains-keys|subset-of|same-items|equals-unordered|starts-with|ends-with|equals-ignoring-case|contains-ignoring-case|close-to|not\\s+matches|not\\s+contains|not\\s+empty|not\\s+in|not\\s+exists|absent|exists|present|sorted|zero|positive|negative"
+            "match": "==|!=|>=|<=|>|<"
         },
         "values": {
             "patterns": [
@@ -323,39 +1176,128 @@
                     "include": "#jsonPath"
                 },
                 {
+                    "include": "#durations"
+                },
+                {
                     "include": "#numbers"
+                },
+                {
+                    "include": "#constants"
                 }
             ]
         },
         "variables": {
-            "name": "variable.other.interpolated.snaptest",
-            "match": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
-        },
-        "jsonPath": {
-            "name": "variable.other.jsonpath.snaptest",
-            "match": "\\$\\.[A-Za-z0-9_\\[\\]\\.]+"
-        },
-        "strings": {
-            "name": "string.quoted.double.snaptest",
-            "begin": "\"",
-            "end": "\"",
             "patterns": [
                 {
-                    "name": "constant.character.escape.snaptest",
-                    "match": "\\\\."
+                    "match": "(\\$\\{)([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*)(\\()([^)]*)(\\))(\\})",
+                    "name": "meta.interpolation.call.snaptest",
+                    "captures": {
+                        "1": {
+                            "name": "punctuation.definition.interpolation.begin.snaptest"
+                        },
+                        "2": {
+                            "name": "support.function.helper.snaptest"
+                        },
+                        "3": {
+                            "name": "punctuation.definition.arguments.begin.snaptest"
+                        },
+                        "4": {
+                            "patterns": [
+                                {
+                                    "include": "#strings"
+                                },
+                                {
+                                    "include": "#numbers"
+                                }
+                            ]
+                        },
+                        "5": {
+                            "name": "punctuation.definition.arguments.end.snaptest"
+                        },
+                        "6": {
+                            "name": "punctuation.definition.interpolation.end.snaptest"
+                        }
+                    }
                 },
                 {
-                    "include": "#variables"
+                    "match": "(\\$\\{)([A-Za-z_][A-Za-z0-9_]*)(\\})",
+                    "name": "meta.interpolation.snaptest",
+                    "captures": {
+                        "1": {
+                            "name": "punctuation.definition.interpolation.begin.snaptest"
+                        },
+                        "2": {
+                            "name": "variable.other.interpolated.snaptest"
+                        },
+                        "3": {
+                            "name": "punctuation.definition.interpolation.end.snaptest"
+                        }
+                    }
                 }
             ]
         },
+        "jsonPath": {
+            "name": "variable.other.jsonpath.snaptest",
+            "match": "\\$(?!\\{)(?:\\.\\.?(?:\\*|[A-Za-z_][A-Za-z0-9_-]*|\\d+)|\\[(?:\\?\\((?:[^()\\\"']|\\\"[^\\\"]*\\\"|'[^']*')*\\)|'[^']*'|\\\"[^\\\"]*\\\"|[^\\]\\s]*)\\])*"
+        },
+        "strings": {
+            "patterns": [
+                {
+                    "name": "string.quoted.double.snaptest",
+                    "begin": "\"",
+                    "end": "\"",
+                    "patterns": [
+                        {
+                            "name": "constant.character.escape.snaptest",
+                            "match": "\\\\."
+                        },
+                        {
+                            "include": "#variables"
+                        }
+                    ]
+                },
+                {
+                    "name": "string.quoted.single.snaptest",
+                    "begin": "(?<![A-Za-z0-9])'",
+                    "end": "'",
+                    "patterns": [
+                        {
+                            "name": "constant.character.escape.snaptest",
+                            "match": "\\\\."
+                        },
+                        {
+                            "include": "#variables"
+                        }
+                    ]
+                }
+            ]
+        },
+        "durations": {
+            "match": "\\b(\\d+(?:\\.\\d+)?)(ms|s|m|h)\\b",
+            "captures": {
+                "1": {
+                    "name": "constant.numeric.snaptest"
+                },
+                "2": {
+                    "name": "keyword.other.unit.snaptest"
+                }
+            }
+        },
+        "statusClasses": {
+            "name": "constant.numeric.status-class.snaptest",
+            "match": "\\b[1-5]xx\\b"
+        },
         "numbers": {
             "name": "constant.numeric.snaptest",
-            "match": "\\b\\d+(?:\\.\\d+)?\\b"
+            "match": "(?<![\\w.])-?\\d+(?:\\.\\d+)?(?![\\w.])"
+        },
+        "constants": {
+            "name": "constant.language.snaptest",
+            "match": "\\b(true|false|null)\\b"
         },
         "urls": {
             "name": "markup.underline.link.snaptest",
-            "match": "https?://[^\\s\"']+"
+            "match": "https?://[^\\s\\\"'${}]+"
         }
     }
 }

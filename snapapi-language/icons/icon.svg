@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <!-- Source for icon.png: the SnapAPI bolt on the docs sidebar color. -->
+  <defs>
+    <linearGradient id="bolt" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#99f6e4"/>
+      <stop offset="1" stop-color="#14b8a6"/>
+    </linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="#11141a"/>
+  <g transform="translate(14 12) scale(4.333)">
+    <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z" fill="#5eead4" opacity="0.45" filter="url(#glow)"/>
+    <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z" fill="url(#bolt)"/>
+  </g>
+</svg>

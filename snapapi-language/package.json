@@ -2,9 +2,14 @@
   "name": "snapapi-language",
   "displayName": "SnapAPI",
   "description": "Language pack for SnapAPI .sapi files: highlighting, snippets, diagnostics, and run commands.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "deekshithpoojary",
   "license": "MIT",
+  "icon": "icons/icon.png",
+  "galleryBanner": {
+    "color": "#11141a",
+    "theme": "dark"
+  },
   "main": "./extension.js",
   "activationEvents": [
     "onLanguage:snaptest",
@@ -47,7 +52,11 @@
           ".sapi",
           ".snaptest"
         ],
-        "configuration": "./language-configuration.json"
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./icons/sapi-file-light.svg",
+          "dark": "./icons/sapi-file-dark.svg"
+        }
       }
     ],
     "grammars": [
