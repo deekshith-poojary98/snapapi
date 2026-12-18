@@ -191,6 +191,24 @@ async function testJsonPath() {
   same("$.orders[*].items", [[1, 2], [3]]);
   assert(pg.countMatches(doc, "$.paths.*.*.ok") === 3, "count over objects");
   assert(pg.countMatches({ a: 5 }, "$.a.*") === 0, "wildcard on a scalar");
+
+  // #31: under a wildcard, a branch without the key is skipped.
+  const gaps = { items: [{ id: 1 }, { name: "x" }, { id: 3 }, 7], rows: [{ v: { x: 1 } }, {}] };
+  const skip = (path, want) => {
+    const value = pg.extract(gaps, path);
+    assert(JSON.stringify(value) === JSON.stringify(want), path + " got " + JSON.stringify(value));
+  };
+  skip("$.items[*].id", [1, 3]);
+  skip("$.rows[*].v.x", [1]);
+  skip("$.items[*].nope", []);
+  skip("$.items[-1]", 7);
+  let threw = false;
+  try {
+    pg.extract(gaps, "$.items[1].id");
+  } catch (err) {
+    threw = /not found/.test(err.message);
+  }
+  assert(threw, "a missing key without a wildcard still throws");
 }
 
 async function testBareKeywords() {

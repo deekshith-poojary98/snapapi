@@ -1078,13 +1078,19 @@
     return null;
   }
 
-  // Resolve rest under each item, as one flat list of matches.
+  // Resolve rest under each item, as one flat list of matches. An item that
+  // lacks the rest of the path is no match and is skipped (RFC 9535).
   function collectPath(items, rest, path) {
     if (!rest.length) return items.slice();
     var nested = rest.some(isMultiToken);
     var out = [];
     for (var n = 0; n < items.length; n++) {
-      var value = extractTokens(items[n], rest, path);
+      var value;
+      try {
+        value = extractTokens(items[n], rest, path);
+      } catch (err) {
+        continue;
+      }
       if (nested) out.push.apply(out, value);
       else out.push(value);
     }
@@ -1244,14 +1250,20 @@
 
   function stepPath(current, token, path) {
     try {
+      var has = Object.prototype.hasOwnProperty;
       if (typeof token === "number") {
         if (current && typeof current === "object" && !Array.isArray(current)) {
-          if (String(token) in current) return current[String(token)];
-          if (token in current) return current[token];
+          if (has.call(current, String(token))) return current[String(token)];
+          throw new Error("missing");
         }
+        var index = token < 0 && Array.isArray(current) ? current.length + token : token;
+        if (Array.isArray(current) && index >= 0 && index < current.length) return current[index];
+        throw new Error("missing");
+      }
+      // Missing keys throw, as in the CLI, so a wildcard can skip that branch.
+      if (current && typeof current === "object" && !Array.isArray(current) && has.call(current, token)) {
         return current[token];
       }
-      if (current && typeof current === "object" && !Array.isArray(current)) return current[token];
       throw new Error("type");
     } catch (err) {
       throw new Error("Path " + path + " not found (at " + JSON.stringify(token) + ")");
