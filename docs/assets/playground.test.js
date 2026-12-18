@@ -172,6 +172,36 @@ async function testJsonPath() {
   const data = { items: [{ id: 1, status: "open" }, { id: 2, status: "closed" }] };
   const got = pg.extract(data, '$.items[?(@.status=="open")].id');
   assert(JSON.stringify(got) === JSON.stringify([1]), "filter path, got " + JSON.stringify(got));
+
+  // #27: wildcards over object values, flat results, literal ['*'].
+  const doc = {
+    paths: { "/a": { get: { ok: 1 } }, "/b": { post: { ok: 2 }, put: { ok: 3 } } },
+    codes: { "422": "u", "*": "star" },
+    orders: [{ items: [1, 2] }, { items: [3] }],
+  };
+  const same = (path, want) => {
+    const value = pg.extract(doc, path);
+    assert(JSON.stringify(value) === JSON.stringify(want), path + " got " + JSON.stringify(value));
+  };
+  same("$.paths.*.*.ok", [1, 2, 3]);
+  same("$.paths[*][*].ok", [1, 2, 3]);
+  same("$.codes.*", ["u", "star"]);
+  same("$.codes['*']", "star");
+  same("$.orders[*].items[*]", [1, 2, 3]);
+  same("$.orders[*].items", [[1, 2], [3]]);
+  assert(pg.countMatches(doc, "$.paths.*.*.ok") === 3, "count over objects");
+  assert(pg.countMatches({ a: 5 }, "$.a.*") === 0, "wildcard on a scalar");
+}
+
+async function testBareKeywords() {
+  for (const kw of ["SKIP", "ONLY", "QUARANTINE", "CLEAR-COOKIES"]) {
+    try {
+      pg.parse("SUITE: X\nTEST: T\n" + kw + "\n  GET: /api/users\n");
+      throw new Error(kw + " should be unsupported");
+    } catch (err) {
+      assert(/not available in the playground/.test(err.message), kw + ": " + err.message);
+    }
+  }
 }
 
 async function testExpectBool() {
@@ -418,6 +448,7 @@ async function main() {
   await testUnknownKeyword();
   await testSpacedKeyword();
   await testJsonPath();
+  await testBareKeywords();
   await testExpectBool();
   await testDepends();
   await testHelper();

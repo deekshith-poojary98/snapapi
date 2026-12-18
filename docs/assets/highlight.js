@@ -143,6 +143,9 @@
     return out.join("");
   }
 
+  // Keywords that take no value, so the colon is optional.
+  var BARE_KEYWORDS = { "CLEAR-COOKIES": true, ONLY: true, SKIP: true, QUARANTINE: true };
+
   function matchLineKeyword(rest) {
     for (var i = 0; i < LINE_KEYWORDS.length; i++) {
       var kw = LINE_KEYWORDS[i];
@@ -150,6 +153,7 @@
       if (rest.slice(0, kw.length) !== kw) continue;
       var next = rest.charAt(kw.length);
       if (next === ":") return { kw: kw, kind: "plain" };
+      if (BARE_KEYWORDS[kw] && rest.length === kw.length) return { kw: kw, kind: "bare" };
       if (kw === "HEADER" && /\s/.test(next)) {
         var hm = rest.match(/^(HEADER)(\s+)(\S+)(\s*)(:)/);
         if (hm) return { kw: "HEADER", kind: "header", match: hm };
@@ -171,6 +175,7 @@
       var after = rest.slice(hm[0].length);
       return out + span("tok-kw", hm[1]) + esc(hm[2]) + span("tok-aux", hm[3]) + esc(hm[4]) + span("tok-p", ":") + highlightValue(after, "HEADER");
     }
+    if (hit && hit.kind === "bare") return out + span("tok-kw", hit.kw);
     if (hit) {
       var kw = hit.kw;
       var value = rest.slice(kw.length + 1);

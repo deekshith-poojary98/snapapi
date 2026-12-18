@@ -128,6 +128,8 @@ class TestResult:
         self.duration_ms = duration_ms
         self.error = error
         self.requests = list(requests or [])
+        # The body's last response (not its teardown's), for EXPECT after RUN.
+        self.last_response = None
 
     def to_dict(self):
         return {
@@ -287,6 +289,9 @@ class Engine:
         self._cassette_lock = threading.Lock()
         self._last_duration = 0
         self._client = None
+        # (response, duration_ms, method, url) of the last request sent, so
+        # EXPECT / SAVE after RUN can check what the helper got back.
+        self._last_response = None
         self._openapi_spec = self._load_openapi_spec(options.get("OPENAPI"))
         if contract_strict is None:
             self.contract_strict = _as_bool(options.get("OPENAPI-STRICT"), False)
@@ -748,8 +753,11 @@ class Engine:
                     if setup_result.error:
                         error += f": {setup_result.error}"
 
+            body_last = None
             if error is None:
+                self._last_response = None
                 ok, body_error, body_requests = self._run_body(test, jar=jar)
+                body_last = self._last_response
                 collected.extend(body_requests)
                 if not ok:
                     error = body_error
@@ -782,13 +790,15 @@ class Engine:
             if role == "test" and record:
                 self._print_outcome(True, duration_ms)
                 self.success.append(name)
-            return TestResult(
+            result = TestResult(
                 name=name,
                 tags=test.get("tags") or [],
                 status="passed",
                 duration_ms=duration_ms,
                 requests=collected,
             )
+            result.last_response = body_last
+            return result
         finally:
             self._stack.pop()
             for key, previous in saved_params.items():
@@ -859,6 +869,33 @@ class Engine:
             if result.error:
                 error += f": {result.error}"
             return False, error, result.requests
+        # The helper's teardown may have sent requests since; EXPECT after RUN
+        # (and a RUN that ends an outer helper) means the helper body's last one.
+        self._last_response = result.last_response
+        checks = step.get("checks") or []
+        saves = step.get("saves") or []
+        if not checks and not saves:
+            return True, None, result.requests
+        if result.last_response is None:
+            error = f"RUN '{call['name']}' sent no request, so there is no response to check"
+            self._print_error(error, under_request=False)
+            return False, error, result.requests
+        response, duration_ms, method, url = result.last_response
+        failures = []
+        for check in checks:
+            try:
+                self._execute_check(check, response, duration_ms, method, url)
+            except AssertionError as exc:
+                failures.append(str(exc).strip())
+        if failures:
+            error = "\n".join(failures)
+            self._print_error(error, under_request=False)
+            return False, error, result.requests
+        try:
+            self._commit_saves(saves, response)
+        except (AssertionError, SnapAPIError, ValueError) as exc:
+            self._print_error(str(exc), under_request=False)
+            return False, str(exc), result.requests
         return True, None, result.requests
 
     def _run_hooks(self, hooks):
@@ -997,6 +1034,7 @@ class Engine:
                 response_body=_response_text(response),
             )
             self._print_request(method, endpoint, response.status_code, duration_ms)
+            self._last_response = (response, duration_ms, method, url)
             return response, result, duration_ms, url
 
         for attempt in range(1, retry_attempts + 1):
@@ -2568,6 +2606,8 @@ def _vars_used_in_test(test):
     for step in test.get("steps") or []:
         if step.get("action") == "RUN":
             blobs.extend([step["run"].get("args"), step["run"].get("kwargs")])
+            for check in step.get("checks") or []:
+                blobs.extend(check.values())
             continue
         blobs.extend(
             [

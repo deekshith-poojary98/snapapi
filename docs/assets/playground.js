@@ -781,6 +781,7 @@
       var keyword;
       var rest;
       var km = stripped.match(LINE_KEYWORD_RE);
+      if (!km && BARE_KEYWORDS[stripped]) km = [stripped, stripped, ""];
       if (km) {
         keyword = km[1];
         rest = km[2].trim();
@@ -945,7 +946,7 @@
               last += 1;
               continue;
             }
-            if (LINE_KEYWORD_RE.test(ns) || HEADER_LINE_RE.test(ns)) break;
+            if (LINE_KEYWORD_RE.test(ns) || HEADER_LINE_RE.test(ns) || BARE_KEYWORDS[ns]) break;
             buf.push(ns);
             last += 1;
           }
@@ -1059,6 +1060,37 @@
     return suite;
   }
 
+  // Keywords that take no value, so the colon is optional: "ONLY" == "ONLY:".
+  var BARE_KEYWORDS = { "CLEAR-COOKIES": true, ONLY: true, SKIP: true, QUARANTINE: true };
+
+  // The wildcard token: an object, so $['*'] (the string "*") stays a literal key.
+  var WILDCARD = { wildcard: true };
+
+  function isMultiToken(token) {
+    return token === WILDCARD || !!(token && token.filter);
+  }
+
+  function wildcardItems(current) {
+    if (Array.isArray(current)) return current;
+    if (current && typeof current === "object") {
+      return Object.keys(current).map(function (k) { return current[k]; });
+    }
+    return null;
+  }
+
+  // Resolve rest under each item, as one flat list of matches.
+  function collectPath(items, rest, path) {
+    if (!rest.length) return items.slice();
+    var nested = rest.some(isMultiToken);
+    var out = [];
+    for (var n = 0; n < items.length; n++) {
+      var value = extractTokens(items[n], rest, path);
+      if (nested) out.push.apply(out, value);
+      else out.push(value);
+    }
+    return out;
+  }
+
   function tokenizePath(remainder) {
     var tokens = [];
     var i = 0;
@@ -1072,7 +1104,7 @@
         while (i < remainder.length && remainder[i] !== "." && remainder[i] !== "[") i += 1;
         var key = remainder.slice(start, i);
         if (!key) throw new Error("Empty path segment in JSONPath");
-        tokens.push(key === "*" ? "*" : /^\d+$/.test(key) ? parseInt(key, 10) : key);
+        tokens.push(key === "*" ? WILDCARD : /^\d+$/.test(key) ? parseInt(key, 10) : key);
       } else if (ch === "[") {
         i += 1;
         var depth = 1;
@@ -1102,7 +1134,7 @@
         }
         var inner = remainder.slice(innerStart, i).trim();
         i += 1;
-        if (inner === "*") tokens.push("*");
+        if (inner === "*") tokens.push(WILDCARD);
         else if (inner.charAt(0) === "?") {
           var fm = inner.match(/^\?\(\s*@\.([A-Za-z_][\w.]*)\s*==\s*(.*?)\s*\)$/);
           if (!fm) throw new Error("Unsupported JSONPath filter " + inner);
@@ -1155,12 +1187,13 @@
       }
       return filterTotal;
     }
-    if (token === "*") {
-      if (!Array.isArray(current)) return 0;
-      if (!rest.length) return current.length;
+    if (token === WILDCARD) {
+      var wildItems = wildcardItems(current);
+      if (!wildItems) return 0;
+      if (!rest.length) return wildItems.length;
       var wildTotal = 0;
-      for (var w = 0; w < current.length; w++) {
-        wildTotal += countTokens(current[w], rest, path);
+      for (var w = 0; w < wildItems.length; w++) {
+        wildTotal += countTokens(wildItems[w], rest, path);
       }
       return wildTotal;
     }
@@ -1199,16 +1232,12 @@
         }
         return cur === token.expected;
       });
-      if (!rest.length) return filtered;
-      return filtered.map(function (item) {
-        return extractTokens(item, rest, path);
-      });
+      return collectPath(filtered, rest, path);
     }
-    if (token === "*") {
-      if (!Array.isArray(current)) throw new Error("Path " + path + " not found (at '*')");
-      return current.map(function (item) {
-        return extractTokens(item, rest, path);
-      });
+    if (token === WILDCARD) {
+      var values = wildcardItems(current);
+      if (!values) throw new Error("Path " + path + " not found (at '*')");
+      return collectPath(values, rest, path);
     }
     return extractTokens(stepPath(current, token, path), rest, path);
   }

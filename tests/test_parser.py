@@ -1210,7 +1210,6 @@ def test_expect_cookie_forms(line, expected):
     "text, message",
     [
         ("  COOKIE: novalue", "COOKIE must look like"),
-        ("  CLEAR-COOKIES", "CLEAR-COOKIES needs a colon"),
         ("  EXPECT: cookie sid", "EXPECT cookie must look like"),
         ("  EXPECT: cookie sid flavour == x", "EXPECT cookie must look like"),
     ],
