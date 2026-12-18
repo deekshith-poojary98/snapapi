@@ -26,7 +26,7 @@ from snapapi.openapi import collect_parameters, load_spec, match_operation, requ
 from snapapi.parser import EXAMPLES_FROM_KEY, _helper_names, bind_call, walk_expect_checks
 from snapapi.plugins import build_registry
 from snapapi import jsonpath, xpath
-from snapapi.redact import redact_body, redact_headers, redact_saved
+from snapapi.redact import REPORT_BODY_LIMIT, redact_body, redact_headers, redact_saved
 from snapapi.safety import assert_public_url
 from snapapi.select import eval_keyword_expr, eval_tag_expr
 from snapapi.variables import VAR_PATTERN, interpolate
@@ -105,6 +105,8 @@ class RequestResult:
         self.request_body = request_body
         self.response_headers = response_headers or {}
         self.response_body = response_body
+        # [{"text": "status == 200", "ok": True, "error": None}, ...]
+        self.checks = []
 
     def to_dict(self):
         return {
@@ -114,9 +116,10 @@ class RequestResult:
             "duration_ms": round(self.duration_ms, 3),
             "error": self.error,
             "request_headers": redact_headers(self.request_headers),
-            "request_body": redact_body(self.request_body),
+            "request_body": redact_body(self.request_body, limit=REPORT_BODY_LIMIT),
             "response_headers": redact_headers(self.response_headers),
-            "response_body": redact_body(self.response_body),
+            "response_body": redact_body(self.response_body, limit=REPORT_BODY_LIMIT),
+            "checks": [dict(item) for item in self.checks],
         }
 
 
@@ -143,9 +146,10 @@ class TestResult:
 
 
 class SuiteResult:
-    def __init__(self, name, source=None, tests=None, duration_ms=0, error=None, error_name=None):
+    def __init__(self, name, source=None, tests=None, duration_ms=0, error=None, error_name=None, base_url=None):
         self.name = name
         self.source = source
+        self.base_url = base_url
         self.tests = list(tests or [])
         self.duration_ms = duration_ms
         self.error = error
@@ -177,6 +181,7 @@ class SuiteResult:
         payload = {
             "name": self.name,
             "source": self.source,
+            "base_url": self.base_url,
             "ok": self.ok,
             "total": self.total,
             "passed": self.passed,
@@ -326,6 +331,7 @@ class Engine:
                 duration_ms=(time.perf_counter() - started) * 1000,
                 error=str(exc),
                 error_name=label,
+                base_url=self._report_base_url(),
             )
             self.print_summary(suite_result)
             return suite_result
@@ -450,6 +456,7 @@ class Engine:
             duration_ms=(time.perf_counter() - started) * 1000,
             error=suite_error,
             error_name=suite_error_name,
+            base_url=self._report_base_url(),
         )
         self.print_summary(suite_result)
         self._notify("end_suite", suite_result)
@@ -807,6 +814,12 @@ class Engine:
                 else:
                     self.variables[key] = previous
 
+    def _report_base_url(self):
+        try:
+            return self._interp(self.suite.get("base_url") or "") or None
+        except SnapAPIError:
+            return self.suite.get("base_url") or None
+
     def _open_client(self, test, jar=None):
         """Client for one test body, on ``jar`` when given. Returns (client, error)."""
         base_url = self._interp(test.get("base_url") or self.suite.get("base_url") or "")
@@ -880,13 +893,16 @@ class Engine:
             error = f"RUN '{call['name']}' sent no request, so there is no response to check"
             self._print_error(error, under_request=False)
             return False, error, result.requests
-        response, duration_ms, method, url = result.last_response
+        response, duration_ms, method, url, record = result.last_response
         failures = []
         for check in checks:
             try:
                 self._execute_check(check, response, duration_ms, method, url)
             except AssertionError as exc:
                 failures.append(str(exc).strip())
+                record.checks.append(_check_result(check, str(exc).strip(), via=f"after RUN {call['name']}"))
+            else:
+                record.checks.append(_check_result(check, None, via=f"after RUN {call['name']}"))
         if failures:
             error = "\n".join(failures)
             self._print_error(error, under_request=False)
@@ -1034,13 +1050,14 @@ class Engine:
                 response_body=_response_text(response),
             )
             self._print_request(method, endpoint, response.status_code, duration_ms)
-            self._last_response = (response, duration_ms, method, url)
+            self._last_response = (response, duration_ms, method, url, result)
             return response, result, duration_ms, url
 
         for attempt in range(1, retry_attempts + 1):
             response = None
             attempt_started = time.perf_counter()
             retryable = False
+            check_results = []
             try:
                 if wait:
                     response, recorded, duration_ms, url, wait_error = self._wait_poll(
@@ -1049,6 +1066,7 @@ class Engine:
                         method,
                         endpoint,
                     )
+                    check_results.append(_check_result(wait["check"], wait_error, prefix="WAIT "))
                     if wait_error:
                         raise AssertionError(wait_error)
                 else:
@@ -1060,6 +1078,10 @@ class Engine:
                         self._execute_check(check, response, duration_ms, method, url)
                     except AssertionError as exc:
                         failures.append(str(exc).strip())
+                        check_results.append(_check_result(check, str(exc).strip()))
+                    else:
+                        check_results.append(_check_result(check, None))
+                recorded.checks = check_results
                 if failures:
                     raise AssertionError("\n".join(failures))
                 if self._openapi_spec is not None:
@@ -1073,7 +1095,7 @@ class Engine:
                 last_error = str(exc).strip()
                 recorded = RequestResult(
                     method,
-                    endpoint,
+                    getattr(response, "url", None) or url_preview,
                     status_code=None if response is None else response.status_code,
                     duration_ms=duration_ms,
                     error=last_error,
@@ -1082,11 +1104,19 @@ class Engine:
                     response_headers=dict(getattr(response, "headers", {}) or {}) if response is not None else {},
                     response_body=_response_text(response) if response is not None else None,
                 )
+                recorded.checks = check_results
                 retryable = _is_retryable(retry_on, response, network=False)
             except (requests.RequestException, ValueError, SnapAPIError) as exc:
                 duration_ms = (time.perf_counter() - attempt_started) * 1000
                 last_error = str(exc)
-                recorded = RequestResult(method, endpoint, duration_ms=duration_ms, error=last_error)
+                recorded = RequestResult(
+                    method,
+                    url_preview,
+                    duration_ms=duration_ms,
+                    error=last_error,
+                    request_headers=headers,
+                    request_body=raw_body if raw_body is not None else data,
+                )
                 self._print_request(method, endpoint, None, duration_ms)
                 retryable = _is_retryable(retry_on, None, network=True)
 
@@ -2601,6 +2631,18 @@ def _same_file(left, right):
         return Path(left).resolve() == Path(right).resolve()
     except OSError:
         return str(left) == str(right)
+
+
+def _check_result(check, error, prefix="", via=None):
+    """One check as reports show it: its text, whether it passed, and why not."""
+    text = check.get("text") or " ".join(
+        str(part) for part in (check.get("type"), check.get("path") or check.get("name"), check.get("operator"))
+        if part
+    )
+    item = {"text": prefix + text, "ok": error is None, "error": error}
+    if via:
+        item["via"] = via
+    return item
 
 
 def _saves_in_test(test):

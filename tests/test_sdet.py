@@ -555,9 +555,9 @@ TEST: Items
     text = html.read_text(encoding="utf-8")
     assert "GET" in text
     assert "/items" in text
-    assert "response:" in text
-    assert 'class="tok-key"' in text
-    assert 'class="tok-num"' in text
+    assert "Response body" in text
+    assert 'id="snapapi-data"' in text
+    assert "json $.items[*].id == [1, 2]" in text
     from snapapi.reports import _highlight_json
 
     highlighted = _highlight_json('{"ok": true, "n": 1, "s": "x"}')

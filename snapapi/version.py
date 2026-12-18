@@ -1,3 +1,3 @@
 """Package version — single source of truth for CLI, metadata, and reports."""
 
-__version__ = "0.8.0"
+__version__ = "0.9.0"
