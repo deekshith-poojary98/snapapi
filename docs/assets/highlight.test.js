@@ -86,6 +86,13 @@ function testNewExpectOps() {
   assert(/equals-ignoring-case/.test(html), "equals-ignoring-case:\n" + html);
 }
 
+function testBareKeywords() {
+  const html = hl.highlightSnaptest("TEST: T\nSKIP\n  CLEAR-COOKIES\n  SKIPPED");
+  assert(/class="tok-kw">SKIP</.test(html), "bare SKIP:\n" + html);
+  assert(/class="tok-kw">CLEAR-COOKIES</.test(html), "bare CLEAR-COOKIES:\n" + html);
+  assert(!/class="tok-kw">SKIPPED</.test(html) && !/class="tok-kw">SKIP<\/span>PED/.test(html), "SKIPPED is not a keyword:\n" + html);
+}
+
 testKeywords();
 testTokens();
 testEscape();
@@ -93,4 +100,5 @@ testRequestMethod();
 testBoolOps();
 testDetect();
 testNewExpectOps();
+testBareKeywords();
 console.log("highlight ok");

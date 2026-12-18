@@ -207,7 +207,13 @@ function isCommentOrBlank(stripped) {
     return !stripped || stripped.startsWith("//");
 }
 
+// Keywords that take no value, so the colon is optional: "ONLY" == "ONLY:".
+const BARE_KEYWORDS = new Set(["CLEAR-COOKIES", "ONLY", "SKIP", "QUARANTINE"]);
+
 function splitKeyword(stripped) {
+    if (BARE_KEYWORDS.has(stripped)) {
+        return { keyword: stripped, rest: "", form: "bare" };
+    }
     const match = LINE_KEYWORD_RE.exec(stripped);
     if (match) {
         return { keyword: match[1], rest: match[2].trim(), form: "colon" };

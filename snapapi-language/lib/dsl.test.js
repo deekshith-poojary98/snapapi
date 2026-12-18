@@ -193,3 +193,10 @@ test("flags unknown names in SETUP lists and RUN", () => {
     assert.ok(messages.includes("Unknown RUN test 'Missing'"), messages.join("\n"));
     assert.ok(messages.some((m) => /RUN takes one HELPER/.test(m)), messages.join("\n"));
 });
+
+test("accepts keywords that take no value without a colon", () => {
+    const text = "SUITE: S\nCLEAR-COOKIES\nTEST: T\nSKIP\nONLY\nQUARANTINE\n  GET: /a\n  CLEAR-COOKIES\n  RUN: Missing\n  EXPECT: status == 200\n";
+    const messages = dsl.analyze(text).map((item) => item.message);
+    assert.deepEqual(messages, ["Unknown RUN test 'Missing'"]);
+    assert.ok(dsl.analyze("SUITE: S\nTEST: T\n  GET\n").some((item) => /Invalid line/.test(item.message)));
+});

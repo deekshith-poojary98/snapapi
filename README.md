@@ -243,7 +243,7 @@ EXPECT: HEADER Content-Type CONTAINS json
 ### Keywords
 
 - Suite: `SUITE`, `DESC`, `URL`, `TIMEOUT`, `FOLLOW-REDIRECTS`, `OPTIONS`, `IMPORT`, `SUITE-SETUP`, `SET`, `CALL`, `HOOK`, `COOKIE`, `CLEAR-COOKIES`
-- Test: `TEST`, `TAG`, `SETUP`, `TEARDOWN`, `DEPENDS`, `SKIP`, `ONLY`, `QUARANTINE`, `EXAMPLES` (CSV, JSON, or `FROM` a response), `SET`, `CALL`, `HOOK`, `RUN`, `COOKIE`, `CLEAR-COOKIES`
+- Test: `TEST`, `TAG`, `SETUP`, `TEARDOWN`, `DEPENDS`, `SKIP`, `ONLY`, `QUARANTINE` (these three and `CLEAR-COOKIES` need no colon), `EXAMPLES` (CSV, JSON, or `FROM` a response), `SET`, `CALL`, `HOOK`, `RUN`, `COOKIE`, `CLEAR-COOKIES`
 - Helper: `HELPER` (named procedure for `SUITE-SETUP` / `SETUP` / `TEARDOWN`; not a test case)
 - Request: `REQUEST`, `GET`/`POST`/`PUT`/`PATCH`/`DELETE`/`HEAD`, `BODY`/`DATA`, `FILE`, `GRAPHQL`, `HEADER`/`HEADERS`, `QUERY`, `PARAM`, `AUTH`, `EXPECT`, `SAVE`, `WAIT`, `SET`, `CALL`, `COOKIE`, `CLEAR-COOKIES`
 
@@ -262,9 +262,12 @@ TEST: Admin sees users
 SETUP: Fresh database, Sign in("alex.rivera", "Admin1!")
   GET: /users
   RUN: Sign in("sam.lee", password="Reader1!")
+  EXPECT: cookie session httponly
   GET: /users
   EXPECT: status == 403
 ```
+
+`EXPECT` / `SAVE` right after `RUN:` check the helper's last response (not its teardown's).
 
 `HOOK: fixtures.reset_database` runs a Python function from `extensions/` for setup the API can't do (seed a database, mint an expired token). At suite level it runs once; in a test, before each run. `HOOK: token = fixtures.expired_token()` stores the result, and a hook returning a dict sets one variable per key.
 
@@ -399,7 +402,7 @@ EXPECT: JSON $.data.email == "jane@example.com"
 EXPECT: HEADER Content-Type CONTAINS json
 ```
 
-JSONPath is a small subset: `$.a.b`, `$.items.0.id`, `$.items[0].id`, `$.items[*].id`, and equality filters `$.items[?(@.status=="open")]` / `$.items[?(@.id==1)]`.
+JSONPath is a small subset: `$.a.b`, `$.items.0.id`, `$.items[0].id`, `$.items[*].id`, quoted keys `$.paths['/auth/login']`, `*` over an object's values (`$.paths.*`, in key order), and equality filters `$.items[?(@.status=="open")]` / `$.items[?(@.id==1)]`. Several wildcards or filters give one flat list (`$.paths.*.*.responses['422']` lists every operation's 422 response), and `$['*']` is the literal key `*`.
 
 `AND` / `OR` combine checks on one line (`AND` binds tighter than `OR`; parentheses group). Quote a value if it contains those words. Multiple `EXPECT` lines on the same request all run; if more than one fails, every failure is reported together. `BECAUSE "reason"` on an EXPECT line is prepended to that check's failure message.
 

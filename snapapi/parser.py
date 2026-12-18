@@ -29,6 +29,8 @@ _OAUTH2_KNOWN_KEYS = {
 LINE_KEYWORD_RE = re.compile(r"^([A-Z][A-Z0-9_-]*):(.*)$")
 HEADER_LINE_RE = re.compile(r"^HEADER\s+(\S+)\s*:\s*(.*)$")
 SPACED_KEYWORD_RE = re.compile(r"^([A-Z][A-Z0-9_-]*(?:\s+[A-Z][A-Z0-9_-]*)+)\s*:(.*)$")
+# Keywords that take no value, so the colon is optional: "ONLY" == "ONLY:".
+BARE_KEYWORDS = {"CLEAR-COOKIES", "ONLY", "SKIP", "QUARANTINE"}
 KNOWN_KEYWORDS = {
     "SUITE",
     "DESC",
@@ -625,7 +627,8 @@ class TestParser:
                 step["run"] = calls[0]
                 step["run_raw"] = rest
                 current_test["steps"].append(step)
-                # Lines after RUN belong to the test, not to a request.
+                # Lines after RUN belong to the test, not to a request. Only
+                # EXPECT and SAVE look back at it (see _check_target).
                 current_step = None
             elif keyword == "HOOK":
                 if current_step is not None:
@@ -717,11 +720,18 @@ class TestParser:
                 else:
                     self._apply_headers(headers, suite, current_test, current_step)
             elif keyword == "EXPECT":
-                self._require_step(current_step, keyword, filename, lineno)
-                current_step["checks"].append(self._parse_expect(rest, filename, lineno))
+                target = self._check_target(current_test, current_step, keyword, filename, lineno)
+                check = self._parse_expect(rest, filename, lineno)
+                if target["action"] == "RUN" and check.get("retry"):
+                    raise ParseError(
+                        "RETRY can't be used on an EXPECT after RUN: the helper's request isn't resent",
+                        filename=filename,
+                        lineno=lineno,
+                    )
+                target["checks"].append(check)
             elif keyword == "SAVE":
-                self._require_step(current_step, keyword, filename, lineno)
-                current_step["saves"].append(self._parse_save(rest, filename, lineno))
+                target = self._check_target(current_test, current_step, keyword, filename, lineno)
+                target["saves"].append(self._parse_save(rest, filename, lineno))
             elif keyword == "WAIT":
                 self._require_step(current_step, keyword, filename, lineno)
                 current_step["wait"] = self._parse_wait(rest, filename, lineno)
@@ -755,12 +765,8 @@ class TestParser:
         spaced = SPACED_KEYWORD_RE.match(stripped)
         if spaced:
             return spaced.group(1), spaced.group(2).strip()
-        if stripped.upper() == "CLEAR-COOKIES":
-            raise ParseError(
-                "CLEAR-COOKIES needs a colon: CLEAR-COOKIES:",
-                filename=filename,
-                lineno=lineno,
-            )
+        if stripped in BARE_KEYWORDS:
+            return stripped, ""
         raise ParseError(
             "Invalid line (expected KEYWORD: value)",
             filename=filename,
@@ -1611,7 +1617,11 @@ class TestParser:
             if not stripped or stripped.startswith("//"):
                 last += 1
                 continue
-            if LINE_KEYWORD_RE.match(stripped) or HEADER_LINE_RE.match(stripped):
+            if (
+                LINE_KEYWORD_RE.match(stripped)
+                or HEADER_LINE_RE.match(stripped)
+                or stripped in BARE_KEYWORDS
+            ):
                 break
             buf.append(stripped)
             last += 1
@@ -1786,6 +1796,21 @@ class TestParser:
         self._require_test(current_test, keyword, filename, lineno)
         if current_test.get("kind") == "helper":
             raise ParseError(f"{keyword} cannot appear on a HELPER", filename=filename, lineno=lineno)
+
+    def _check_target(self, current_test, current_step, keyword, filename, lineno):
+        """The step an EXPECT / SAVE applies to: the open request, or a RUN
+        step it directly follows (checked against the helper's last response)."""
+        if current_step is None and current_test is not None:
+            steps = current_test.get("steps") or []
+            if steps and steps[-1].get("action") == "RUN":
+                return steps[-1]
+        if current_step is None:
+            raise ParseError(
+                f"{keyword} must follow a REQUEST or RUN",
+                filename=filename,
+                lineno=lineno,
+            )
+        return current_step
 
     def _require_step(self, current_step, keyword, filename, lineno):
         if current_step is None:

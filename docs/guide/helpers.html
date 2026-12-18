@@ -112,7 +112,13 @@ SETUP: Fresh database, Sign in("alex.rivera", "Admin1!")
   RUN: Sign in("sam.lee", "Reader1!")
   GET: /users
   EXPECT: status == 403</code></pre>
-      <p>Lines after <code>RUN:</code> belong to the test, so start the next request before adding <code>EXPECT</code>s.</p>
+      <p><code>EXPECT</code> and <code>SAVE</code> right after <code>RUN:</code> check the helper’s last response, for example the cookie flags a sign-in sets:</p>
+      <pre><code class="language-snaptest">TEST: Sign-in cookies are locked down
+  RUN: Sign in("jordan.lee", "Business1!")
+  EXPECT: cookie access_token httponly
+  EXPECT: cookie refresh_token path == /auth
+  SAVE: token FROM $.access_token</code></pre>
+      <p>That is the last request of the helper itself, not of its <code>TEARDOWN</code>. <code>RETRY</code> isn’t allowed there, because the helper’s request isn’t sent again. Other lines after <code>RUN:</code>, such as <code>HEADER</code>, belong to the test.</p>
 
       <h2 id="cookies">Helpers share the test’s cookies</h2>
       <p>A test’s <code>SETUP</code>, <code>RUN</code> and <code>TEARDOWN</code> helpers use the test’s cookie jar, so a sign-in helper that gets a session cookie signs the test in, and a sign-out teardown sends it. Each test still starts with an empty jar.</p>
