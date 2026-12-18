@@ -1348,6 +1348,16 @@ class Engine:
             if not str(subpath).startswith("$"):
                 subpath = "$." + str(subpath)
             sub_op = check.get("each_operator") or "=="
+            if sub_op in ("EXISTS", "ABSENT"):
+                for index, item in enumerate(actual):
+                    count = jsonpath.count_matches(item, subpath)
+                    if sub_op == "EXISTS" and count == 0:
+                        raise AssertionError(f"JSON {path}[{index}] {subpath} should exist")
+                    if sub_op == "ABSENT" and count:
+                        raise AssertionError(
+                            f"JSON {path}[{index}] {subpath} should be absent, found {count} match(es)"
+                        )
+                return
             for index, item in enumerate(actual):
                 try:
                     item_value = jsonpath.extract(item, subpath)

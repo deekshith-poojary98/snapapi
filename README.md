@@ -402,7 +402,7 @@ EXPECT: JSON $.data.email == "jane@example.com"
 EXPECT: HEADER Content-Type CONTAINS json
 ```
 
-JSONPath is a small subset: `$.a.b`, `$.items.0.id`, `$.items[0].id`, `$.items[*].id`, quoted keys `$.paths['/auth/login']`, `*` over an object's values (`$.paths.*`, in key order), and equality filters `$.items[?(@.status=="open")]` / `$.items[?(@.id==1)]`. Several wildcards or filters give one flat list (`$.paths.*.*.responses['422']` lists every operation's 422 response), and `$['*']` is the literal key `*`.
+JSONPath is a small subset: `$.a.b`, `$.items.0.id`, `$.items[0].id`, `$.items[*].id`, quoted keys `$.paths['/auth/login']`, `*` over an object's values (`$.paths.*`, in key order), and equality filters `$.items[?(@.status=="open")]` / `$.items[?(@.id==1)]`. Several wildcards or filters give one flat list (`$.paths.*.*.responses['422']` lists every operation's 422 response), and `$['*']` is the literal key `*`. Under a wildcard or filter, a branch without the rest of the path is skipped, so that list has only the operations that have a 422; a path with no wildcard still fails on a missing key. `each` takes a comparison or `exists` / `absent`: `EXPECT: json $.items each $.id exists`.
 
 `AND` / `OR` combine checks on one line (`AND` binds tighter than `OR`; parentheses group). Quote a value if it contains those words. Multiple `EXPECT` lines on the same request all run; if more than one fails, every failure is reported together. `BECAUSE "reason"` on an EXPECT line is prepended to that check's failure message.
 

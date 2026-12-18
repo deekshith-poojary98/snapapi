@@ -112,11 +112,25 @@ def test_wildcard_counts_and_strictness_on_objects():
     assert count_matches(OPENAPI_LIKE, "$.paths.*") == 2
     assert count_matches(OPENAPI_LIKE, "$.paths.*.*.ok") == 3
     missing = {"paths": {"/a": {"get": {"ok": 1}}, "/b": {"post": {}}}}
-    # exists / absent count the leaves that resolve; extraction stays strict,
-    # so an `each` check can't skip an operation that lacks the field.
+    # Under a wildcard, a branch without the key is no match (#31).
     assert count_matches(missing, "$.paths.*.*.ok") == 1
-    with pytest.raises(JsonPathError):
-        extract(missing, "$.paths.*.*.ok")
+    assert extract(missing, "$.paths.*.*.ok") == [1]
+    # A wildcard on a scalar, or a missing key with no wildcard, still raises.
     assert count_matches({"a": 5}, "$.a.*") == 0
     with pytest.raises(JsonPathError):
         extract({"a": 5}, "$.a.*")
+    with pytest.raises(JsonPathError):
+        extract(missing, "$.paths['/b'].post.ok")
+
+
+def test_wildcard_skips_branches_without_the_key_rfc9535():
+    data = {
+        "items": [{"id": 1}, {"name": "no id"}, {"id": 3}, 7, None],
+        "rows": [{"t": "a", "v": {"x": 1}}, {"t": "a"}, {"t": "b", "v": {"x": 2}}],
+        "nested": [{"tags": ["a", "b"]}, {"tags": "not a list"}, {}],
+    }
+    assert extract(data, "$.items[*].id") == [1, 3]
+    assert extract(data, '$.rows[?(@.t=="a")].v.x') == [1]
+    assert extract(data, "$.nested[*].tags[*]") == ["a", "b"]
+    assert extract(data, "$.items[*].missing") == []
+    assert extract(data, "$.items[*].id.deeper") == []

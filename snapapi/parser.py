@@ -95,6 +95,10 @@ JSON_EACH_RE = re.compile(
     r"^(.+?)\s+each\s+(\S+)\s+(==|!=|CONTAINS|MATCHES|>=|<=|>|<)\s+(.+)$",
     re.DOTALL | re.IGNORECASE,
 )
+JSON_EACH_PRESENCE_RE = re.compile(
+    r"^(.+?)\s+each\s+(\S+)\s+(not\s+exists|absent|exists|present)\s*$",
+    re.DOTALL | re.IGNORECASE,
+)
 JSON_CONTAINS_SET_RE = re.compile(
     r"^(.+?)\s+contains(?:-|\s+)(all|only|any)\s+(.+)$",
     re.DOTALL | re.IGNORECASE,
@@ -1169,6 +1173,7 @@ class TestParser:
         elif kind == "JSON":
             length_match = _match_json_check(JSON_LENGTH_RE, remainder)
             each_match = _match_json_check(JSON_EACH_RE, remainder)
+            each_presence_match = _match_json_check(JSON_EACH_PRESENCE_RE, remainder)
             contains_keys_match = _match_json_check(JSON_CONTAINS_KEYS_RE, remainder)
             contains_sequence_match = _match_json_check(JSON_CONTAINS_SEQUENCE_RE, remainder)
             contains_set_match = _match_json_check(JSON_CONTAINS_SET_RE, remainder)
@@ -1189,6 +1194,16 @@ class TestParser:
                     "path": length_match.group(1),
                     "operator": "length " + length_match.group(2),
                     "value": _parse_expect_value(length_match.group(3).strip()),
+                })
+            elif each_presence_match:
+                presence = re.sub(r"\s+", " ", each_presence_match.group(3).strip().upper())
+                check.update({
+                    "type": "JSON",
+                    "path": each_presence_match.group(1).strip(),
+                    "operator": "EACH",
+                    "each_path": each_presence_match.group(2).strip(),
+                    "each_operator": "ABSENT" if presence in ("ABSENT", "NOT EXISTS") else "EXISTS",
+                    "value": None,
                 })
             elif each_match:
                 operator = each_match.group(3)
@@ -1332,6 +1347,15 @@ class TestParser:
                     "operator": operator.upper() if operator.upper() in ("CONTAINS", "MATCHES") else operator,
                     "value": _parse_expect_value(match.group(3).strip()),
                 })
+            for key in ("path", "each_path"):
+                if check.get(key) and _has_bare_space(check[key]):
+                    raise ParseError(
+                        f"EXPECT JSON path {check[key]!r} has a space outside quotes or brackets. "
+                        "each takes a comparison, exists or absent, "
+                        "e.g. json $.items each $.id exists",
+                        filename=filename,
+                        lineno=lineno,
+                    )
         elif kind == "COOKIE":
             check.update(self._parse_cookie_check(remainder, filename, lineno))
         elif kind == "HEADER":
@@ -1886,6 +1910,31 @@ def _mark_bare_vars(text):
         out.append(char)
         i += 1
     return "".join(out)
+
+
+def _has_bare_space(path):
+    """True when ``path`` has whitespace outside quotes and brackets."""
+    quote = None
+    escape = False
+    depth = 0
+    for char in str(path):
+        if quote:
+            if escape:
+                escape = False
+            elif char == "\\":
+                escape = True
+            elif char == quote:
+                quote = None
+            continue
+        if char in ("'", '"'):
+            quote = char
+        elif char in "[(":
+            depth += 1
+        elif char in "])":
+            depth -= 1
+        elif char.isspace() and depth <= 0:
+            return True
+    return False
 
 
 def _is_closed_path(text):

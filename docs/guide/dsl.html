@@ -210,7 +210,7 @@ EXPECT: status == 200 RETRY 5 ON 5xx BACKOFF 1s</code></pre>
       </table>
 
       <h3>JSON</h3>
-      <p>JSONPath subset: <code>$.a.b</code>, <code>$.items[0].id</code>, <code>$.items[*].id</code>, <code>$.items[?(@.status=="open")]</code>, quoted keys <code>$.paths['/auth/login']</code>, and <code>*</code> over an object’s values (<code>$.paths.*</code>, in key order). A path with several wildcards or filters gives one flat list, so <code>$.paths.*.*.responses['422'] each $['$ref'] == "#/components/schemas/V"</code> checks every operation. <code>$['*']</code> is the literal key <code>*</code>.</p>
+      <p>JSONPath subset: <code>$.a.b</code>, <code>$.items[0].id</code>, <code>$.items[*].id</code>, <code>$.items[?(@.status=="open")]</code>, quoted keys <code>$.paths['/auth/login']</code>, and <code>*</code> over an object’s values (<code>$.paths.*</code>, in key order). A path with several wildcards or filters gives one flat list, so <code>$.paths.*.*.responses['422'] each $['$ref'] == "#/components/schemas/V"</code> checks every operation that has a 422 response. Under a wildcard or filter, a branch without the rest of the path is skipped (standard JSONPath), so the list can be shorter or empty; add <code>length &gt; 0</code> if it must match something. A path with no wildcard still fails on a missing key. <code>$['*']</code> is the literal key <code>*</code>.</p>
       <table>
         <thead><tr><th>Form</th><th>Meaning</th></tr></thead>
         <tbody>
@@ -237,6 +237,7 @@ EXPECT: status == 200 RETRY 5 ON 5xx BACKOFF 1s</code></pre>
           <tr><td><code>json $.n close-to X delta D</code></td><td>Absolute tolerance (<code>±</code> also accepted)</td></tr>
           <tr><td><code>json $.n zero</code> / <code>positive</code> / <code>negative</code></td><td>Numeric sign checks</td></tr>
           <tr><td><code>json $.items each $.status == "active"</code></td><td>Assert each array element</td></tr>
+          <tr><td><code>json $.items each $.id exists</code> / <code>absent</code></td><td>Every element has (or lacks) the sub-path. <code>null</code> counts as present. The failure names the first element that breaks it.</td></tr>
         </tbody>
       </table>
 

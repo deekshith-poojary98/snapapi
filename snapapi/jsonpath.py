@@ -24,7 +24,9 @@ def extract(data, path):
 
     A path with a wildcard or filter returns a list of the matches. With more
     than one, the list is flat: ``$.a[*].b[*]`` gives every ``b`` item, not a
-    list per ``a``.
+    list per ``a``. Under a wildcard or filter, a branch that lacks the rest of
+    the path is skipped (RFC 9535), so the list may be shorter or empty. A path
+    without one still raises for a missing key, so typos are caught.
     """
     if path is None or path == "" or path == "$":
         return data
@@ -90,13 +92,19 @@ def _extract_tokens(current, tokens, path):
 
 
 def _collect(items, rest, path):
-    """Resolve ``rest`` under each item, as one flat list of matches."""
+    """Resolve ``rest`` under each item, as one flat list of matches.
+
+    An item that lacks the rest of the path is no match and is skipped.
+    """
     if not rest:
         return list(items)
     nested = any(_is_multi(token) for token in rest)
     out = []
     for item in items:
-        value = _extract_tokens(item, rest, path)
+        try:
+            value = _extract_tokens(item, rest, path)
+        except JsonPathError:
+            continue
         if nested:
             out.extend(value)
         else:
