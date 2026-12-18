@@ -19,7 +19,13 @@ from snapapi.openapi import generate_smoke
 from snapapi.plugins import build_registry, load_plugins
 from snapapi.parser import TestParser
 from snapapi.profiles import load_profile
-from snapapi.reports import build_report_payload, write_html_report, write_json_report, write_junit_report
+from snapapi.reports import (
+    build_report_payload,
+    run_meta,
+    write_html_report,
+    write_json_report,
+    write_junit_report,
+)
 from snapapi.select import parse_bool_expr
 from snapapi.suites import find_suite_files
 from snapapi.variables import base_variables, resolve_env_file
@@ -410,6 +416,7 @@ def _cmd_run(argv):
     parser = argparse.ArgumentParser(prog="snapapi")
     _add_run_args(parser)
     args = parser.parse_args(argv)
+    args.raw_argv = list(argv or [])
     if getattr(args, "collect_only", False):
         return _run_from_args(args)
     with _served(args):
@@ -441,6 +448,7 @@ def _served(args):
 def _run_from_args(args):
     if getattr(args, "collect_only", False):
         return _collect_from_args(args)
+    started = time.time()
     files = collect_files(args.paths)
     named = {Path(raw).resolve() for raw in args.paths if Path(raw).is_file()}
     from_dirs = [path for path in files if path.resolve() not in named]
@@ -521,7 +529,14 @@ def _run_from_args(args):
     write_last_run(results)
     append_history(results)
     if report_specs:
-        payload = build_report_payload(results)
+        meta = run_meta(
+            argv=getattr(args, "raw_argv", None),
+            profile=args.profile,
+            env_file=getattr(args, "env_file", None),
+            started=started,
+            suite_results=results,
+        )
+        payload = build_report_payload(results, meta=meta)
         for kind, path in report_specs:
             if kind == "json":
                 write_json_report(payload, path)

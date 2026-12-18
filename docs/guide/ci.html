@@ -64,7 +64,7 @@ snapapi tests \
         <tbody>
           <tr><td><code>--report json:report.json</code></td><td>Machine-readable suite/test payload, including request summaries.</td></tr>
           <tr><td><code>--report junit:report.xml</code></td><td>JUnit XML (<code>testsuites</code> / <code>testcase</code>). Failures carry the SnapAPI error message.</td></tr>
-          <tr><td><code>--report html:report.html</code></td><td>Self-contained HTML with redacted request/response bodies.</td></tr>
+          <tr><td><code>--report html:report.html</code></td><td>One self-contained page. It has run details (version, command, git, base URL), the slowest tests and requests, suite navigation, search, filters and sorting. For each request it shows the checks it ran, its headers and full bodies, and a curl copy button. Secrets are redacted, including JSON keys such as <code>password</code> and <code>*token*</code> at any depth.</td></tr>
         </tbody>
       </table>
       <p>Repeat <code>--report</code> to write more than one format in a single run.</p>

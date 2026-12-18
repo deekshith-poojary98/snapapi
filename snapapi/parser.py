@@ -1040,6 +1040,7 @@ class TestParser:
     def _parse_expect(self, rest, filename, lineno):
         if not rest:
             raise ParseError("EXPECT requires a check", filename=filename, lineno=lineno)
+        text = rest.strip()
         retry = None
         retry_on = None
         retry_backoff = None
@@ -1058,6 +1059,8 @@ class TestParser:
         node["retry_backoff"] = retry_backoff
         if because:
             node["because"] = because
+        # As written, for reports ("json $.id == 1").
+        node["text"] = text
         return node
 
     def _parse_cookie_check(self, remainder, filename, lineno):
